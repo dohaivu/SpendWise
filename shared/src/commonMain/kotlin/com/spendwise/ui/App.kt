@@ -11,13 +11,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarDefaults
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarDefaults
+import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -87,6 +88,7 @@ private data object Routes {
     data class CategoryReport(val categoryId: Long) : NavKey
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SpendWiseApp(
     expenseViewModel: ExpenseViewModel = koinViewModel(),
@@ -170,23 +172,24 @@ fun SpendWiseApp(
                         currentRoute != Routes.AnnualReport &&
                         currentRoute != Routes.AllTransactions
                     ) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            tonalElevation = NavigationBarDefaults.Elevation
+                        ShortNavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = ShortNavigationBarDefaults.contentColor
                         ) {
                             SpendWiseTab.entries.forEach { tab ->
                                 val route = tab.route()
-                                NavigationBarItem(
+                                ShortNavigationBarItem(
                                     selected = selectedTab == tab,
                                     onClick = {
                                         resetTo(route)
                                     },
                                     icon = { Icon(tab.icon(), contentDescription = tab.label()) },
                                     label = { Text(tab.label()) },
-                                    colors = NavigationBarItemDefaults.colors(
+                                    colors = ShortNavigationBarItemDefaults.colors(
                                         selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedTextColorTopIconPosition = MaterialTheme.colorScheme.primary,
+                                        selectedTextColorStartIconPosition = MaterialTheme.colorScheme.primary,
+                                        selectedIndicatorColor = MaterialTheme.colorScheme.primaryContainer,
                                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

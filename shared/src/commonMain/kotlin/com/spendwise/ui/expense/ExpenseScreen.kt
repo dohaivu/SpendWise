@@ -21,6 +21,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +78,7 @@ import spendwise.shared.generated.resources.today
 import spendwise.shared.generated.resources.update_expense
 import spendwise.shared.generated.resources.yesterday
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ExpenseScreen(
     state: ExpenseUiState,
@@ -271,8 +273,8 @@ internal fun ExpenseScreen(
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = viewModel::saveExpense,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shapes = ButtonDefaults.shapes(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
@@ -288,12 +290,23 @@ internal fun ExpenseScreen(
                     )
                 }
                 if (state.draft.editingExpenseId != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = viewModel::cancelExpenseEdit, modifier = Modifier.weight(1f)) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = viewModel::cancelExpenseEdit,
+                            modifier = Modifier.weight(1f).height(46.dp),
+                            shapes = ButtonDefaults.shapes()
+                        ) {
                             Text(stringResource(Res.string.cancel))
                         }
-                        OutlinedButton(onClick = viewModel::deleteEditingExpense, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = viewModel::deleteEditingExpense,
+                            modifier = Modifier.weight(1f).height(46.dp),
+                            shapes = ButtonDefaults.shapes(),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            )
+                        ) {
                             Text(stringResource(Res.string.delete))
                         }
                     }

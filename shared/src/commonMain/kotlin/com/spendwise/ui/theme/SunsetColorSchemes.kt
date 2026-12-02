@@ -32,7 +32,14 @@ internal val SunsetLightColorScheme = lightColorScheme(
     inverseSurface = Color(0xFF392E2B),
     inverseOnSurface = Color(0xFFFFEDE8),
     inversePrimary = Color(0xFFFFB4A5),
-    surfaceTint = Color(0xFFD84D2F)
+    surfaceTint = Color(0xFFD84D2F),
+    surfaceDim = Color(0xFFE6D6D2),
+    surfaceBright = Color(0xFFFFFBF7),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFFF1ED),
+    surfaceContainer = Color(0xFFFBE9E4),
+    surfaceContainerHigh = Color(0xFFF5E3DD),
+    surfaceContainerHighest = Color(0xFFEFDDD7)
 )
 
 internal val SunsetDarkColorScheme = darkColorScheme(
@@ -63,5 +70,12 @@ internal val SunsetDarkColorScheme = darkColorScheme(
     inverseSurface = Color(0xFFF2DDD8),
     inverseOnSurface = Color(0xFF392E2B),
     inversePrimary = Color(0xFFD84D2F),
-    surfaceTint = Color(0xFFFFB4A5)
+    surfaceTint = Color(0xFFFFB4A5),
+    surfaceDim = Color(0xFF1A1110),
+    surfaceBright = Color(0xFF423735),
+    surfaceContainerLowest = Color(0xFF140C0B),
+    surfaceContainerLow = Color(0xFF231917),
+    surfaceContainer = Color(0xFF271D1B),
+    surfaceContainerHigh = Color(0xFF322826),
+    surfaceContainerHighest = Color(0xFF3D3230)
 )
