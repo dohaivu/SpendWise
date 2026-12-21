@@ -3,7 +3,7 @@ package com.spendwise.data
 import com.spendwise.domain.Category
 import com.spendwise.domain.Expense
 import com.spendwise.ui.components.currencyDisplayFormat
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn

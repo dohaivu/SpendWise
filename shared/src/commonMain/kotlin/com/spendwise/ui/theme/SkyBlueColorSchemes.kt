@@ -32,7 +32,14 @@ internal val SkyBlueLightColorScheme = lightColorScheme(
     inverseSurface = Color(0xFF2E3135),
     inverseOnSurface = Color(0xFFF0F0F4),
     inversePrimary = Color(0xFFA4C9FF),
-    surfaceTint = Color(0xFF006CBA)
+    surfaceTint = Color(0xFF006CBA),
+    surfaceDim = Color(0xFFD8DCE3),
+    surfaceBright = Color(0xFFFAFCFF),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF3F6FB),
+    surfaceContainer = Color(0xFFEDF1F7),
+    surfaceContainerHigh = Color(0xFFE7ECF2),
+    surfaceContainerHighest = Color(0xFFE1E6ED)
 )
 
 internal val SkyBlueDarkColorScheme = darkColorScheme(
@@ -63,5 +70,12 @@ internal val SkyBlueDarkColorScheme = darkColorScheme(
     inverseSurface = Color(0xFFE1E2E8),
     inverseOnSurface = Color(0xFF2E3135),
     inversePrimary = Color(0xFF006CBA),
-    surfaceTint = Color(0xFFA4C9FF)
+    surfaceTint = Color(0xFFA4C9FF),
+    surfaceDim = Color(0xFF101418),
+    surfaceBright = Color(0xFF363A40),
+    surfaceContainerLowest = Color(0xFF0B0E13),
+    surfaceContainerLow = Color(0xFF181C21),
+    surfaceContainer = Color(0xFF1C2026),
+    surfaceContainerHigh = Color(0xFF272B31),
+    surfaceContainerHighest = Color(0xFF31363C)
 )

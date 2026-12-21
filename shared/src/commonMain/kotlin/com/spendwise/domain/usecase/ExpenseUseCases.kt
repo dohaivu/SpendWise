@@ -8,7 +8,7 @@ import com.spendwise.domain.TransactionFilters
 import com.spendwise.domain.filterByTransactionFilters
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime

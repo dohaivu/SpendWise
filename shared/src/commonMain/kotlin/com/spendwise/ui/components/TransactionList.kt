@@ -83,14 +83,14 @@ private fun DateTransactionListSection(
     currencyFormat: CurrencyDisplayFormat,
     onExpenseClick: (Expense) -> Unit
 ) {
-    val shape = MaterialTheme.shapes.small
+    val shape = MaterialTheme.shapes.medium
     val monthBorderColor = monthColor(item.date.month.number)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .border(
                 width = 1.dp,
                 color = monthBorderColor.copy(alpha = 0.65f),

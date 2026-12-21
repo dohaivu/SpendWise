@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -13,12 +14,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +40,7 @@ enum class ReportPeriod {
     Annual
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ReportPeriodSwitcher(
     selectedPeriod: ReportPeriod,
@@ -44,37 +48,29 @@ internal fun ReportPeriodSwitcher(
     modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = modifier
-            .height(34.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier.height(36.dp),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ReportPeriod.entries.forEach { period ->
-            FilterChip(
-                selected = selectedPeriod == period,
-                onClick = { onPeriodSelected(period) },
-                label = {
-                    Text(
-                        text = period.label(),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                },
-                modifier = Modifier.height(32.dp),
-                shape = RoundedCornerShape(999.dp),
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = selectedPeriod == period,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f),
-                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+        val entries = ReportPeriod.entries
+        entries.forEachIndexed { index, period ->
+            val shapes = when (index) {
+                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
+            ToggleButton(
+                checked = selectedPeriod == period,
+                onCheckedChange = { onPeriodSelected(period) },
+                shapes = shapes,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                modifier = Modifier.height(34.dp)
+            ) {
+                Text(
+                    text = period.label(),
+                    style = MaterialTheme.typography.labelLarge
                 )
-            )
+            }
         }
     }
 }
@@ -120,6 +116,7 @@ internal fun YearHeader(
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PeriodHeader(
     title: String,
@@ -135,18 +132,18 @@ private fun PeriodHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        IconButton(onClick = onPrevious) {
+        IconButton(onClick = onPrevious, shapes = IconButtonDefaults.shapes()) {
             Icon(Icons.Default.ChevronLeft, contentDescription = previousContentDescription)
         }
         Row(
             modifier = Modifier
                 .weight(1f)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.shapes.medium)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), MaterialTheme.shapes.medium)
                 .pointerInput(onCurrentPeriod) {
                     detectTapGestures(onDoubleTap = { onCurrentPeriod() })
                 }
-                .padding(horizontal = 14.dp, vertical = 7.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -166,7 +163,7 @@ private fun PeriodHeader(
                 tint = MaterialTheme.colorScheme.primary
             )
         }
-        IconButton(onClick = onNext) {
+        IconButton(onClick = onNext, shapes = IconButtonDefaults.shapes()) {
             Icon(Icons.Default.ChevronRight, contentDescription = nextContentDescription)
         }
     }
