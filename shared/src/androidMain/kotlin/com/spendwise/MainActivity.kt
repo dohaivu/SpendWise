@@ -15,13 +15,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.documentfile.provider.DocumentFile
 import com.spendwise.ui.SpendWiseApp
-import com.spendwise.ui.settings.SettingsViewModel
+import com.spendwise.ui.settings.AppSettingsController
 import org.koin.android.ext.android.inject
 
 class MainActivity : ComponentActivity() {
     private val NOTIFICATION_PERMISSION_REQUEST_CODE = 1001
 
-    private val settingsViewModel: SettingsViewModel by inject()
+    private val appSettingsController: AppSettingsController by inject()
 
     private val openDocumentTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
             val folderName = getFolderName(uri)
-            settingsViewModel.setBackupFolderUri(uri.toString(), folderName)
+            appSettingsController.setBackupFolderUri(uri.toString(), folderName)
         }
     }
 
@@ -45,10 +45,10 @@ class MainActivity : ComponentActivity() {
             if (file != null) {
                 contentResolver.openInputStream(file.uri)?.use { inputStream ->
                     val content = inputStream.bufferedReader().use { it.readText() }
-                    settingsViewModel.restoreFromBackup(content, uri.toString(), getFolderName(uri))
+                    appSettingsController.restoreFromBackup(content, uri.toString(), getFolderName(uri))
                 }
             } else {
-                settingsViewModel.showMessage("SpendWise_Backup.json not found in selected folder")
+                appSettingsController.showMessage("SpendWise_Backup.json not found in selected folder")
             }
         }
     }

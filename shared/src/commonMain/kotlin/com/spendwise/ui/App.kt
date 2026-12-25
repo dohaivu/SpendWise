@@ -49,12 +49,13 @@ import com.spendwise.ui.reports.AnnualReport
 import com.spendwise.ui.reports.CategoryReport
 import com.spendwise.ui.reports.ReportScreen
 import com.spendwise.ui.reports.ReportViewModel
+import com.spendwise.ui.settings.AppSettingsController
 import com.spendwise.ui.settings.SettingsScreen
 import com.spendwise.ui.settings.SettingsViewModel
-import com.spendwise.platform.BackupScheduler
 import com.spendwise.ui.theme.SpendWiseTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.datetime.LocalDate
 import kotlinx.serialization.Serializable
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.compose.koinInject
@@ -70,10 +71,10 @@ private data object Routes {
     data object Expense : NavKey
 
     @Serializable
-    data object Calendar : NavKey
+    data class Calendar(val month: LocalDate? = null) : NavKey
 
     @Serializable
-    data object AllTransactions : NavKey
+    data class AllTransactions(val tag: String? = null) : NavKey
 
     @Serializable
     data object Report : NavKey
@@ -92,34 +93,23 @@ private data object Routes {
 @Composable
 fun SpendWiseApp(
     expenseViewModel: ExpenseViewModel = koinViewModel(),
-    calendarViewModel: CalendarViewModel = koinViewModel(),
-    allTransactionsViewModel: AllTransactionsViewModel = koinViewModel(),
-    reportViewModel: ReportViewModel = koinViewModel(),
-    settingsViewModel: SettingsViewModel = koinViewModel(),
-    backupScheduler: BackupScheduler = koinInject(),
+    appSettingsController: AppSettingsController = koinInject(),
     onSelectBackupFolder: (() -> Unit)? = null,
     onRestoreFromFolder: (() -> Unit)? = null
 ) {
     LaunchedEffect(Unit) {
-        backupScheduler.backupNow()
+        appSettingsController.runStartupBackupIfNeeded()
     }
 
     val backStack = remember { mutableStateListOf<NavKey>(Routes.Expense) }
     val expenseMessage by remember(expenseViewModel) {
         expenseViewModel.uiState.map { it.message }.distinctUntilChanged()
     }.collectAsState(null)
-    val settingsMessage by remember(settingsViewModel) {
-        settingsViewModel.uiState.map { it.message }.distinctUntilChanged()
-    }.collectAsState(null)
-    val appLanguage by remember(settingsViewModel) {
-        settingsViewModel.uiState.map { it.language }.distinctUntilChanged()
-    }.collectAsState(AppLanguage.English)
-    val appThemeMode by remember(settingsViewModel) {
-        settingsViewModel.uiState.map { it.themeMode }.distinctUntilChanged()
-    }.collectAsState(AppThemeMode.System)
-    val appColorSchemeMode by remember(settingsViewModel) {
-        settingsViewModel.uiState.map { it.colorSchemeMode }.distinctUntilChanged()
-    }.collectAsState(AppColorSchemeMode.SkyBlue)
+    val appSettingsState by appSettingsController.state.collectAsState()
+    val settingsMessage = appSettingsState.message
+    val appLanguage = appSettingsState.language
+    val appThemeMode = appSettingsState.themeMode
+    val appColorSchemeMode = appSettingsState.colorSchemeMode
     val snackbarHostState = remember { SnackbarHostState() }
     val backState = rememberNavigationEventState(NavigationEventInfo.None)
     val currentRoute = backStack.lastOrNull() ?: Routes.Expense
@@ -132,7 +122,7 @@ fun SpendWiseApp(
             expenseViewModel.consumeMessage()
         }
         if (settingsMessage != null) {
-            settingsViewModel.consumeMessage()
+            appSettingsController.consumeMessage()
         }
     }
 
@@ -170,7 +160,7 @@ fun SpendWiseApp(
                 bottomBar = {
                     if (currentRoute !is Routes.CategoryReport &&
                         currentRoute != Routes.AnnualReport &&
-                        currentRoute != Routes.AllTransactions
+                        currentRoute !is Routes.AllTransactions
                     ) {
                         ShortNavigationBar(
                             containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -213,8 +203,16 @@ fun SpendWiseApp(
                                     val expenseState by expenseViewModel.uiState.collectAsState()
                                     ExpenseScreen(expenseState, expenseViewModel)
                                 }
-                                Routes.Calendar -> {
+                                is Routes.Calendar -> {
+                                    val calendarViewModel: CalendarViewModel = koinViewModel()
                                     val calendarState by calendarViewModel.uiState.collectAsState()
+                                    LaunchedEffect(key.month) {
+                                        if (key.month != null) {
+                                            calendarViewModel.selectPeriod(ReportPeriod.Month)
+                                            calendarViewModel.selectMonth(key.month)
+                                            calendarViewModel.selectDate(key.month)
+                                        }
+                                    }
                                     CalendarScreen(
                                         state = calendarState,
                                         calendarViewModel = calendarViewModel,
@@ -228,12 +226,18 @@ fun SpendWiseApp(
                                             resetTo(Routes.Expense)
                                         },
                                         onAllTransactionsClick = {
-                                            push(Routes.AllTransactions)
+                                            push(Routes.AllTransactions())
                                         }
                                     )
                                 }
-                                Routes.AllTransactions -> {
+                                is Routes.AllTransactions -> {
+                                    val allTransactionsViewModel: AllTransactionsViewModel = koinViewModel()
                                     val allTransactionsState by allTransactionsViewModel.uiState.collectAsState()
+                                    LaunchedEffect(key.tag) {
+                                        if (key.tag != null) {
+                                            allTransactionsViewModel.showOnlyTag(key.tag)
+                                        }
+                                    }
                                     AllTransactions(
                                         state = allTransactionsState,
                                         viewModel = allTransactionsViewModel,
@@ -245,6 +249,7 @@ fun SpendWiseApp(
                                     )
                                 }
                                 Routes.Report -> {
+                                    val reportViewModel: ReportViewModel = koinViewModel()
                                     val reportState by reportViewModel.uiState.collectAsState()
                                     ReportScreen(
                                         state = reportState,
@@ -258,20 +263,19 @@ fun SpendWiseApp(
                                     )
                                 }
                                 Routes.AnnualReport -> {
+                                    val reportViewModel: ReportViewModel = koinViewModel()
                                     val reportState by reportViewModel.uiState.collectAsState()
                                     AnnualReport(
                                         state = reportState,
                                         reportViewModel = reportViewModel,
                                         onBack = { onBack() },
                                         onMonthClick = { month ->
-                                            calendarViewModel.selectPeriod(ReportPeriod.Month)
-                                            calendarViewModel.selectMonth(month)
-                                            calendarViewModel.selectDate(month)
-                                            push(Routes.Calendar)
+                                            push(Routes.Calendar(month))
                                         }
                                     )
                                 }
                                 is Routes.CategoryReport -> {
+                                    val reportViewModel: ReportViewModel = koinViewModel()
                                     val reportState by reportViewModel.uiState.collectAsState()
                                     val category = reportState.categories.firstOrNull { it.id == key.categoryId }
                                     if (category != null) {
@@ -291,15 +295,17 @@ fun SpendWiseApp(
                                         }
                                     }
                                 }
-                                Routes.Settings -> SettingsScreen(
-                                    settingsViewModel = settingsViewModel,
-                                    onTagClick = { tag ->
-                                        allTransactionsViewModel.showOnlyTag(tag)
-                                        push(Routes.AllTransactions)
-                                    },
-                                    onSelectBackupFolder = onSelectBackupFolder,
-                                    onRestoreFromFolder = onRestoreFromFolder
-                                )
+                                Routes.Settings -> {
+                                    val settingsViewModel: SettingsViewModel = koinViewModel()
+                                    SettingsScreen(
+                                        settingsViewModel = settingsViewModel,
+                                        onTagClick = { tag ->
+                                            push(Routes.AllTransactions(tag))
+                                        },
+                                        onSelectBackupFolder = onSelectBackupFolder,
+                                        onRestoreFromFolder = onRestoreFromFolder
+                                    )
+                                }
                             }
                         }
                     }
@@ -312,8 +318,8 @@ fun SpendWiseApp(
 
 private fun NavKey.asTab(): SpendWiseTab? = when (this) {
     Routes.Expense -> SpendWiseTab.Expense
-    Routes.Calendar,
-    Routes.AllTransactions -> SpendWiseTab.Calendar
+    is Routes.Calendar,
+    is Routes.AllTransactions -> SpendWiseTab.Calendar
     Routes.Report,
     Routes.AnnualReport,
     is Routes.CategoryReport -> SpendWiseTab.Report
@@ -323,7 +329,7 @@ private fun NavKey.asTab(): SpendWiseTab? = when (this) {
 
 private fun SpendWiseTab.route(): NavKey = when (this) {
     SpendWiseTab.Expense -> Routes.Expense
-    SpendWiseTab.Calendar -> Routes.Calendar
+    SpendWiseTab.Calendar -> Routes.Calendar()
     SpendWiseTab.Report -> Routes.Report
     SpendWiseTab.Settings -> Routes.Settings
 }

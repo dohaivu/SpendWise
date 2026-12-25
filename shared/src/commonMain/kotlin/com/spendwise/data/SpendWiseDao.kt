@@ -93,6 +93,12 @@ interface SpendWiseDao {
     @Query("SELECT * FROM expenses ORDER BY spentAtMillis DESC, id DESC")
     suspend fun getAllExpensesOnce(): List<ExpenseEntity>
 
+    @Query("SELECT COUNT(*) FROM expenses")
+    fun observeExpenseCount(): Flow<Int>
+
+    @Query("SELECT MAX(updatedAtMillis) FROM expenses")
+    suspend fun getLatestExpenseUpdatedAtMillis(): Long?
+
     @Query("SELECT * FROM expenses WHERE id = :id")
     suspend fun getExpense(id: Long): ExpenseEntity?
 

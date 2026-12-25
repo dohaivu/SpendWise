@@ -50,10 +50,12 @@ internal actual fun DataTransferSettings(
 
     SettingsRow(
         title = "Export CSV",
-        subtitle = "${state.expenses.size} expenses",
+        subtitle = "${state.expenseCount} expenses",
         onClick = {
-            pendingExport = viewModel.exportCsv()
-            exportLauncher.launch("spendwise_backup.csv")
+            viewModel.exportCsv { csv ->
+                pendingExport = csv
+                exportLauncher.launch("spendwise_backup.csv")
+            }
         }
     )
     SettingsRow(

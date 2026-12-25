@@ -73,7 +73,7 @@ data class ReportUiState(
 )
 
 data class SettingsUiState(
-    val expenses: List<Expense> = emptyList(),
+    val expenseCount: Int = 0,
     val categories: List<Category> = emptyList(),
     val tagUsage: List<TagUsage> = emptyList(),
     val categoryDraft: CategoryDraft = CategoryDraft(),

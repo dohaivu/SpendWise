@@ -39,6 +39,7 @@ import com.spendwise.ui.calendar.AllTransactionsViewModel
 import com.spendwise.ui.calendar.CalendarViewModel
 import com.spendwise.ui.expense.ExpenseViewModel
 import com.spendwise.ui.reports.ReportViewModel
+import com.spendwise.ui.settings.AppSettingsController
 import com.spendwise.ui.settings.SettingsViewModel
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
@@ -74,6 +75,7 @@ val provideInteractorModule = module {
     single<SettingsRepository> { DataStoreSettingsRepository(get()) }
     single { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     single<ExpenseRepository> { RoomExpenseRepository(get(), get(), get(), get()) }
+    single { AppSettingsController(get(), get(), get(), get(), get()) }
     single { AddExpenseUseCase(get()) }
     single { UpdateExpenseUseCase(get()) }
     single { DeleteExpenseUseCase(get()) }
@@ -141,5 +143,5 @@ val provideViewModelModule = module {
     viewModel { CalendarViewModel(get()) }
     viewModel { AllTransactionsViewModel(get()) }
     viewModel { ReportViewModel(get()) }
-    viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get()) }
 }

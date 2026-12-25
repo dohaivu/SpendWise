@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
@@ -59,6 +60,18 @@ interface ExpenseRepository {
 
     /** Observes categories, tag usage and settings without loading any expense rows. */
     fun observeEditorSnapshot(): Flow<ExpenseEditorSnapshot>
+
+    /** Observes reminders without loading any expense rows. */
+    fun observeReminders(): Flow<List<ExpenseReminder>>
+
+    /** Observes the number of stored expenses without loading the rows. */
+    fun observeExpenseCount(): Flow<Int>
+
+    /** Returns the latest expense update timestamp, or null when there are no expenses. */
+    suspend fun getLatestExpenseUpdatedAtMillis(): Long?
+
+    /** Loads all expenses once for data transfer flows. */
+    suspend fun getAllExpensesOnce(): List<Expense>
 
     suspend fun seedDefaults()
     suspend fun saveExpense(input: AddExpenseInput): Long
@@ -112,6 +125,17 @@ class RoomExpenseRepository(
                 baseCurrencyCode = settings.baseCurrencyCode
             )
         }
+
+    override fun observeReminders(): Flow<List<ExpenseReminder>> =
+        dao.observeExpenseReminders().map { entities -> entities.map { it.toDomain() } }
+
+    override fun observeExpenseCount(): Flow<Int> = dao.observeExpenseCount()
+
+    override suspend fun getLatestExpenseUpdatedAtMillis(): Long? =
+        dao.getLatestExpenseUpdatedAtMillis()
+
+    override suspend fun getAllExpensesOnce(): List<Expense> =
+        dao.getAllExpensesOnce().map { it.toDomain(emptyList()) }
 
     private fun buildSnapshot(
         expensesFlow: Flow<List<ExpenseEntity>>,
