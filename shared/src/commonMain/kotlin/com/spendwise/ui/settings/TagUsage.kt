@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,10 @@ internal fun TagUsage(
     onBack: () -> Unit,
     onTagClick: (String) -> Unit
 ) {
+    DisposableEffect(viewModel) {
+        viewModel.setTagUsageScreenActive(true)
+        onDispose { viewModel.setTagUsageScreenActive(false) }
+    }
     val tagUsage = viewModel.getSortedTagUsage()
     var optionsTag by remember { mutableStateOf<String?>(null) }
     var renamingTag by remember { mutableStateOf<String?>(null) }

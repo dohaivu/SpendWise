@@ -48,7 +48,8 @@ class ReportAggregatorTest {
     fun summaryAppliesTransactionFilters() {
         val byTags = summarize(
             selectedMonth = LocalDate(2026, 3, 1),
-            filters = TransactionFilters(selectedTags = setOf("work"))
+            filters = TransactionFilters(selectedTags = setOf("work")),
+            matchingTagExpenseIds = setOf(1L, 3L)
         )
 
         assertEquals(listOf(1L), byTags.monthCategoryRows.map { it.category.id })
@@ -101,12 +102,14 @@ class ReportAggregatorTest {
 
     private fun summarize(
         selectedMonth: LocalDate,
-        filters: TransactionFilters = TransactionFilters()
+        filters: TransactionFilters = TransactionFilters(),
+        matchingTagExpenseIds: Set<Long>? = null
     ): ReportSummary = ReportAggregator.summarize(
         entries = prepareExpenseEntries(expenses, TimeZone.UTC),
         categories = listOf(foodCategory, travelCategory),
         selectedMonth = selectedMonth,
-        filters = filters
+        filters = filters,
+        matchingTagExpenseIds = matchingTagExpenseIds
     )
 
     private val expenses = listOf(

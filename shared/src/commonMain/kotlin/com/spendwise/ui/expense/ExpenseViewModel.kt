@@ -9,7 +9,6 @@ import com.spendwise.domain.AddExpenseInput
 import com.spendwise.domain.Expense
 import com.spendwise.domain.ExpenseDraft
 import com.spendwise.domain.TagParser
-import com.spendwise.domain.TagUsage
 import com.spendwise.domain.usecase.SpendWiseUseCases
 import com.spendwise.ui.ExpenseUiState
 import com.spendwise.ui.centsToAmountText
@@ -85,7 +84,7 @@ class ExpenseViewModel(
             state.copy(
                 draft = state.draft.copy(note = value),
                 activeTagToken = token,
-                tagSuggestions = tagSuggestions(token, state.tagUsage)
+                tagSuggestions = tagSuggestions(token, state.knownTags)
             )
         }
     }
@@ -248,19 +247,13 @@ class ExpenseViewModel(
         }
         return copy(
             categories = snapshot.categories,
-            tagUsage = snapshot.tagUsage,
-            knownTags = recentTagNames(snapshot.tagUsage),
+            knownTags = snapshot.tags,
             draft = nextDraft,
             baseCurrency = currencyDisplayFormat(snapshot.baseCurrencyCode),
-            tagSuggestions = tagSuggestions(activeTagToken, snapshot.tagUsage)
+            tagSuggestions = tagSuggestions(activeTagToken, snapshot.tags)
         )
     }
 
-    private fun recentTagNames(tagUsage: List<TagUsage>): List<String> =
-        tagUsage
-            .sortedWith(compareByDescending<TagUsage> { it.lastUsedAtMillis }.thenBy { it.name })
-            .map { it.name }
-
-    private fun tagSuggestions(token: ActiveTagToken?, tagUsage: List<TagUsage>): List<String> =
-        useCases.getTagAutocompleteSuggestions(token, tagUsage)
+    private fun tagSuggestions(token: ActiveTagToken?, tags: List<String>): List<String> =
+        useCases.getTagAutocompleteSuggestions(token, tags)
 }

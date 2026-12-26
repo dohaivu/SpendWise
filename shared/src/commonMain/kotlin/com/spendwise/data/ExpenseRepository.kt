@@ -1,5 +1,6 @@
 package com.spendwise.data
 
+import androidx.paging.PagingSource
 import com.spendwise.domain.AddExpenseInput
 import com.spendwise.domain.Category
 import com.spendwise.domain.CategoryDraft
@@ -9,21 +10,20 @@ import com.spendwise.domain.SpendWiseBackup
 import com.spendwise.domain.SpendWiseSnapshot
 import com.spendwise.domain.TagParser
 import com.spendwise.domain.TagUsage
+import com.spendwise.domain.TransactionDay
+import com.spendwise.domain.TransactionFilters
+import com.spendwise.domain.TransactionTotals
+import com.spendwise.domain.removeAccents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
-import kotlinx.datetime.DateTimeUnit
-import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.atStartOfDayIn
-import kotlinx.datetime.minus
-import kotlinx.datetime.plus
-import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.json.Json
 import kotlin.time.Clock
 
 /**
@@ -44,7 +44,7 @@ data class ExpenseWindow(
  */
 data class ExpenseEditorSnapshot(
     val categories: List<Category> = emptyList(),
-    val tagUsage: List<TagUsage> = emptyList(),
+    val tags: List<String> = emptyList(),
     val baseCurrencyCode: String = "VND"
 )
 
@@ -53,12 +53,42 @@ interface ExpenseRepository {
 
     /**
      * Observes a snapshot whose [SpendWiseSnapshot.expenses] only contains rows inside [window].
-     * Categories, settings and tag usage stay global so filters keep working while browsing.
+     * Categories, settings and tag names stay global so filters keep working while browsing.
      */
     fun observeSnapshot(window: ExpenseWindow): Flow<SpendWiseSnapshot>
 
-    /** Observes categories, tag usage and settings without loading any expense rows. */
+    /** Observes categories, tag names and settings without loading any expense rows. */
     fun observeEditorSnapshot(): Flow<ExpenseEditorSnapshot>
+
+    /** Observes aggregated tag statistics; only subscribe while the tag usage screen is visible. */
+    fun observeTagUsageStats(): Flow<List<TagUsage>>
+
+    /**
+     * Observes IDs of expenses matching any of [tags], scoped to [window] when provided.
+     * Subscribe only while a tag filter is active; returns an empty set for blank tags.
+     */
+    fun observeExpenseIdsForTags(tags: Set<String>, window: ExpenseWindow?): Flow<Set<Long>>
+
+    /** Creates a page source of date-grouped transactions for the given filters. */
+    fun transactionsPagingSource(filters: TransactionFilters): PagingSource<Int, TransactionDay>
+
+    /** Observes true count and base total for all expenses matching the filters. */
+    fun observeTransactionTotals(filters: TransactionFilters): Flow<TransactionTotals>
+
+    /** Emits whenever stored expenses change so paged views can refresh. */
+    fun observeTransactionChangeVersion(): Flow<String>
+
+    /** Observes reminders without loading any expense rows. */
+    fun observeReminders(): Flow<List<ExpenseReminder>>
+
+    /** Observes the number of stored expenses without loading the rows. */
+    fun observeExpenseCount(): Flow<Int>
+
+    /** Returns the latest expense update timestamp, or null when there are no expenses. */
+    suspend fun getLatestExpenseUpdatedAtMillis(): Long?
+
+    /** Loads all expenses once for data transfer flows. */
+    suspend fun getAllExpensesOnce(): List<Expense>
 
     suspend fun seedDefaults()
     suspend fun saveExpense(input: AddExpenseInput): Long
@@ -81,83 +111,167 @@ class RoomExpenseRepository(
     private val dao: SpendWiseDao,
     private val settingsRepository: SettingsRepository,
     private val exchangeRateClient: FrankfurterExchangeRateClient,
-    scope: CoroutineScope
+    private val scope: CoroutineScope
 ) : ExpenseRepository {
-    private val timeZone: TimeZone = TimeZone.currentSystemDefault()
+
+    // Shared lightweight reference flows: one subscription per source for the whole app.
+    private val categories: Flow<List<Category>> = dao.observeCategories()
+        .map { entities -> entities.map { it.toDomain() } }
+        .shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
+
+    private val reminders: Flow<List<ExpenseReminder>> = dao.observeExpenseReminders()
+        .map { entities -> entities.map { it.toDomain() } }
+        .shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
 
     // Multiple screens observe the full snapshot. Sharing the upstream keeps the expense mapping
-    // and tag aggregation from running once per collector.
+    // from running once per collector.
     private val snapshot: Flow<SpendWiseSnapshot> = buildSnapshot(
-        expensesFlow = dao.observeExpenses(),
-        refsFlow = dao.observeExpenseTags()
+        expensesFlow = dao.observeExpenses().map { entities ->
+            entities.map { it.toDomain() }
+        }
     ).shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
+
+    // Tag names only read the small tags table; sharing keeps one query for all filter UIs.
+    private val tagNames: Flow<List<String>> = dao.observeTagNames()
+        .shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
+
+    // Aggregates the whole history; only subscribed while the Settings tag screen is visible.
+    private val tagUsageStats: Flow<List<TagUsage>> = dao.observeTagUsage()
+        .map { rows -> rows.map { it.toDomain() } }
+        .shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
 
     override fun observeSnapshot(): Flow<SpendWiseSnapshot> = snapshot
 
     override fun observeSnapshot(window: ExpenseWindow): Flow<SpendWiseSnapshot> =
         buildSnapshot(
-            expensesFlow = dao.observeExpensesInRange(window.startMillis, window.endMillis),
-            refsFlow = dao.observeExpenseTagsInRange(window.startMillis, window.endMillis)
+            expensesFlow = dao.observeExpensesInRange(window.startMillis, window.endMillis)
+                .map { entities -> entities.map { it.toDomain() } }
         )
 
     override fun observeEditorSnapshot(): Flow<ExpenseEditorSnapshot> =
         combine(
-            dao.observeCategories(),
-            observeTagUsage(),
+            categories,
+            tagNames,
             settingsRepository.settings
-        ) { categoryEntities, tagUsageRows, settings ->
+        ) { categories, tags, settings ->
             ExpenseEditorSnapshot(
-                categories = categoryEntities.map { it.toDomain() },
-                tagUsage = tagUsageRows.map { it.toDomain() },
+                categories = categories,
+                tags = tags,
                 baseCurrencyCode = settings.baseCurrencyCode
             )
         }
 
-    private fun buildSnapshot(
-        expensesFlow: Flow<List<ExpenseEntity>>,
-        refsFlow: Flow<List<ExpenseTagEntity>>
-    ): Flow<SpendWiseSnapshot> {
-        val withoutReminders = combine(
-            dao.observeCategories(),
-            expensesFlow,
-            refsFlow,
-            observeTagUsage(),
-            settingsRepository.settings
-        ) { categoryEntities, expenseEntities, refs, tagUsageRows, settings ->
-            val tagsByExpense = refs.groupBy({ it.expenseId }, { it.tagName })
-            SpendWiseSnapshot(
-                categories = categoryEntities.map { it.toDomain() },
-                expenses = expenseEntities.map { entity ->
-                    entity.toDomain(tagsByExpense[entity.id]?.sorted().orEmpty())
-                },
-                tagUsage = tagUsageRows.map { it.toDomain() },
-                settings = settings
+    override fun observeTagUsageStats(): Flow<List<TagUsage>> = tagUsageStats
+
+    override fun observeExpenseIdsForTags(
+        tags: Set<String>,
+        window: ExpenseWindow?
+    ): Flow<Set<Long>> {
+        val normalizedTags = normalizeFilterTags(tags).ifEmpty { return flowOf(emptySet()) }
+        val idsFlow = if (window == null) {
+            dao.observeExpenseIdsForTags(normalizedTags)
+        } else {
+            dao.observeExpenseIdsForTagsInRange(
+                tags = normalizedTags,
+                startMillis = window.startMillis,
+                endMillis = window.endMillis
             )
         }
-        return combine(withoutReminders, dao.observeExpenseReminders()) { snapshot, reminderEntities ->
-            snapshot.copy(reminders = reminderEntities.map { it.toDomain() })
+        return idsFlow.map { ids -> ids.toSet() }
+    }
+
+    override fun observeReminders(): Flow<List<ExpenseReminder>> = reminders
+
+    override fun transactionsPagingSource(
+        filters: TransactionFilters
+    ): PagingSource<Int, TransactionDay> {
+        val params = filters.toQueryParams()
+        return DayGroupedTransactionPagingSource(
+            loadExpenses = { offset, limit ->
+                dao.getFilteredExpensesPage(
+                    categoryId = params.categoryId,
+                    minAmountCents = params.minAmountCents,
+                    normalizedQuery = params.normalizedQuery,
+                    hasTags = params.hasTags,
+                    tags = params.tags,
+                    limit = limit,
+                    offset = offset
+                ).map { it.toDomain() }
+            },
+            timeZone = TimeZone.currentSystemDefault()
+        )
+    }
+
+    override fun observeTransactionTotals(filters: TransactionFilters): Flow<TransactionTotals> {
+        val params = filters.toQueryParams()
+        return dao.observeFilteredExpenseTotals(
+            categoryId = params.categoryId,
+            minAmountCents = params.minAmountCents,
+            normalizedQuery = params.normalizedQuery,
+            hasTags = params.hasTags,
+            tags = params.tags
+        ).map { row ->
+            TransactionTotals(
+                expenseCount = row.expenseCount.toInt(),
+                totalBaseAmountCents = row.totalBaseAmountCents
+            )
         }
     }
 
-    private fun observeTagUsage(): Flow<List<TagUsageRow>> = flow {
-        val currentMonth = Clock.System.now()
-            .toLocalDateTime(timeZone)
-            .date
-            .let { LocalDate(it.year, it.month, 1) }
-        val currentMonthStartMillis = currentMonth.atStartOfDayIn(timeZone).toEpochMilliseconds()
-        emitAll(
-            dao.observeTagUsage(
-                currentMonthStartMillis = currentMonthStartMillis,
-                nextMonthStartMillis = currentMonth
-                    .plus(1, DateTimeUnit.MONTH)
-                    .atStartOfDayIn(timeZone)
-                    .toEpochMilliseconds(),
-                previousMonthStartMillis = currentMonth
-                    .minus(1, DateTimeUnit.MONTH)
-                    .atStartOfDayIn(timeZone)
-                    .toEpochMilliseconds()
-            )
+    private data class FilterQueryParams(
+        val categoryId: Long?,
+        val minAmountCents: Long,
+        val normalizedQuery: String,
+        val hasTags: Int,
+        val tags: List<String>
+    )
+
+    private fun TransactionFilters.toQueryParams(): FilterQueryParams {
+        val normalizedTags = normalizeFilterTags(selectedTags)
+        return FilterQueryParams(
+            categoryId = categoryId,
+            minAmountCents = minAmountCents,
+            normalizedQuery = query.ifBlank { "" }.removeAccents().lowercase(),
+            hasTags = if (normalizedTags.isEmpty()) 0 else 1,
+            tags = normalizedTags.ifEmpty { listOf("") }
         )
+    }
+
+    private fun normalizeFilterTags(tags: Set<String>): List<String> =
+        tags.mapNotNullTo(mutableSetOf()) { tag ->
+            TagParser.normalize(tag).ifEmpty { null }
+        }.sorted()
+
+    override fun observeTransactionChangeVersion(): Flow<String> =
+        dao.observeExpenseChangeSignal()
+
+    override fun observeExpenseCount(): Flow<Int> = dao.observeExpenseCount()
+
+    override suspend fun getLatestExpenseUpdatedAtMillis(): Long? =
+        dao.getLatestExpenseUpdatedAtMillis()
+
+    override suspend fun getAllExpensesOnce(): List<Expense> =
+        dao.getAllExpensesOnce().map { it.toDomain() }
+
+    private fun buildSnapshot(
+        expensesFlow: Flow<List<Expense>>
+    ): Flow<SpendWiseSnapshot> {
+        val withoutReminders = combine(
+            categories,
+            expensesFlow,
+            tagNames,
+            settingsRepository.settings
+        ) { categories, expenses, tags, settings ->
+            SpendWiseSnapshot(
+                categories = categories,
+                expenses = expenses,
+                tags = tags,
+                settings = settings
+            )
+        }
+        return combine(withoutReminders, reminders) { snapshot, reminders ->
+            snapshot.copy(reminders = reminders)
+        }
     }
 
     override suspend fun seedDefaults() {
@@ -184,16 +298,18 @@ class RoomExpenseRepository(
             exchangeRate = input.exchangeRate,
             categoryId = input.categoryId,
             note = input.note,
+            normalizedNote = input.note.removeAccents().lowercase(),
             spentAtMillis = input.spentAtMillis,
             createdAtMillis = now,
             updatedAtMillis = now
         )
         val tags = input.tags.map {
+            val normalized = TagParser.normalize(it)
             TagEntity(
-                normalizedName = TagParser.normalize(it),
-                displayName = TagParser.normalize(it),
+                normalizedName = normalized,
+                displayName = normalized,
                 createdAtMillis = now,
-            lastUsedAtMillis = now
+                lastUsedAtMillis = now
             )
         }
         if (input.originalCurrencyCode != input.baseCurrencyCode) {
@@ -290,36 +406,30 @@ class RoomExpenseRepository(
     }
 
     override suspend fun getBackupCsv(): String {
-        val expenses = dao.getAllExpensesOnce().map { it.toDomain(emptyList()) }
+        val expenses = dao.getAllExpensesOnce().map { it.toDomain() }
         val categories = dao.getAllCategoriesOnce().map { it.toDomain() }
         return formatSpendWiseCsv(expenses, categories)
     }
 
     override suspend fun getBackupJson(): String {
-        val expenses = dao.getAllExpensesOnce().map { it.toDomain(emptyList()) }
+        val expenses = dao.getAllExpensesOnce().map { it.toDomain() }
         val categories = dao.getAllCategoriesOnce().map { it.toDomain() }
         val settings = settingsRepository.settings.first()
-        
         val backup = SpendWiseBackup(
             expenses = expenses,
             categories = categories,
             settings = settings
         )
-        return kotlinx.serialization.json.Json { 
-            prettyPrint = true 
-            encodeDefaults = true
-        }.encodeToString(SpendWiseBackup.serializer(), backup)
+        return backupJson.encodeToString(SpendWiseBackup.serializer(), backup)
     }
 
     override suspend fun restoreFromJson(json: String) {
-        val backup = kotlinx.serialization.json.Json { 
-            ignoreUnknownKeys = true 
-        }.decodeFromString(SpendWiseBackup.serializer(), json)
+        val backup = backupJsonReader.decodeFromString(SpendWiseBackup.serializer(), json)
 
-        val categories = backup.categories.map { 
-            CategoryEntity(it.id, it.name, it.icon, it.color, it.sortOrder) 
+        val categories = backup.categories.map {
+            CategoryEntity(it.id, it.name, it.icon, it.color, it.sortOrder)
         }
-        val expenses = backup.expenses.map { 
+        val expenses = backup.expenses.map {
             ExpenseEntity(
                 id = it.id,
                 originalAmountCents = it.originalAmountCents,
@@ -329,20 +439,20 @@ class RoomExpenseRepository(
                 exchangeRate = it.exchangeRate,
                 categoryId = it.categoryId,
                 note = it.note,
+                normalizedNote = it.note.removeAccents().lowercase(),
                 spentAtMillis = it.spentAtMillis,
                 createdAtMillis = it.createdAtMillis,
                 updatedAtMillis = it.updatedAtMillis
             )
         }
-        
+
         val tagMap = mutableMapOf<String, TagEntity>()
         val expenseTags = mutableListOf<ExpenseTagEntity>()
-        
         backup.expenses.forEach { expense ->
             expense.tags.forEach { tag ->
                 val normalized = TagParser.normalize(tag)
-                tagMap.getOrPut(normalized) {
-                    TagEntity(
+                if (normalized !in tagMap) {
+                    tagMap[normalized] = TagEntity(
                         normalizedName = normalized,
                         displayName = tag,
                         createdAtMillis = expense.createdAtMillis,
@@ -366,7 +476,7 @@ class RoomExpenseRepository(
             sortOrder = sortOrder
         )
 
-    private fun ExpenseEntity.toDomain(tags: List<String>): Expense =
+    private fun ExpenseEntity.toDomain(tags: List<String> = emptyList()): Expense =
         Expense(
             id = id,
             originalAmountCents = originalAmountCents,
@@ -395,9 +505,7 @@ class RoomExpenseRepository(
             name = name,
             expenseCount = (expenseCount ?: 0L).toInt(),
             totalBaseAmountCents = totalBaseAmountCents ?: 0L,
-            lastUsedAtMillis = lastUsedAtMillis,
-            currentMonthAmountCents = currentMonthAmountCents ?: 0L,
-            previousMonthAmountCents = previousMonthAmountCents ?: 0L
+            lastUsedAtMillis = lastUsedAtMillis
         )
 
     private val defaultCategories = listOf(
@@ -415,5 +523,12 @@ class RoomExpenseRepository(
 
     private companion object {
         const val SNAPSHOT_STOP_TIMEOUT_MILLIS = 5_000L
+        val backupJson = Json {
+            prettyPrint = true
+            encodeDefaults = true
+        }
+        val backupJsonReader = Json {
+            ignoreUnknownKeys = true
+        }
     }
 }

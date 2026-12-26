@@ -21,9 +21,10 @@ internal object CalendarDataBuilder {
         entries: List<ExpenseEntry>,
         period: ReportPeriod,
         month: LocalDate,
-        filters: TransactionFilters
+        filters: TransactionFilters,
+        matchingTagExpenseIds: Set<Long>? = null
     ): CalendarData {
-        val matcher = ExpenseMatcher.of(filters)
+        val matcher = ExpenseMatcher.of(filters, matchingTagExpenseIds)
 
         val items = ArrayList<DateTransactionListItem>()
         val totalsByDate = HashMap<LocalDate, DailyExpenseTotal>()

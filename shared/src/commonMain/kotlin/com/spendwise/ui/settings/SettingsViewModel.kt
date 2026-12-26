@@ -3,10 +3,10 @@ package com.spendwise.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.spendwise.data.CsvExpenseRow
+import com.spendwise.data.ExpenseEditorSnapshot
 import com.spendwise.data.ExpenseRepository
 import com.spendwise.data.SettingsRepository
 import com.spendwise.data.csvDuplicateKey
-import com.spendwise.data.formatSpendWiseCsv
 import com.spendwise.data.parseSpendWiseCsv
 import com.spendwise.data.spentAtMillis
 import com.spendwise.domain.AddExpenseInput
@@ -17,17 +17,17 @@ import com.spendwise.domain.ExpenseReminder
 import com.spendwise.domain.TagUsage
 import com.spendwise.domain.UserSettings
 import com.spendwise.domain.usecase.SpendWiseUseCases
-import com.spendwise.platform.BackupScheduler
-import com.spendwise.platform.ReminderScheduler
 import com.spendwise.ui.AppLanguage
 import com.spendwise.ui.AppColorSchemeMode
 import com.spendwise.ui.AppThemeMode
 import com.spendwise.ui.SettingsUiState
 import com.spendwise.ui.TagUsageSort
 import com.spendwise.ui.components.currencyDisplayFormat
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
@@ -36,53 +36,68 @@ class SettingsViewModel(
     private val repository: ExpenseRepository,
     private val settingsRepository: SettingsRepository,
     private val useCases: SpendWiseUseCases,
-    private val reminderScheduler: ReminderScheduler,
-    private val backupScheduler: BackupScheduler,
     private val appConfig: AppConfig,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
     val versionName: String = appConfig.versionName
+    private var tagUsageStatsJob: Job? = null
 
     init {
         viewModelScope.launch {
-            var scheduledReminders = emptyList<ExpenseReminder>()
-            var lastBackupFolderUri: String? = null
-            repository.observeSnapshot().collect { snapshot ->
-                val reminders = snapshot.reminders.sortedBy { reminder -> reminder.minutesSinceMidnight }
+            combine(
+                repository.observeEditorSnapshot(),
+                repository.observeReminders(),
+                settingsRepository.settings,
+                repository.observeExpenseCount()
+            ) { editor, reminders, settings, expenseCount ->
+                SettingsUpdate(editor, reminders, settings, expenseCount)
+            }.collect { update ->
                 _uiState.update {
                     it.copy(
-                        expenses = snapshot.expenses,
-                        categories = snapshot.categories,
-                        tagUsage = snapshot.tagUsage,
-                        baseCurrency = currencyDisplayFormat(snapshot.settings.baseCurrencyCode),
-                        language = AppLanguage.Companion.fromCode(snapshot.settings.languageCode),
-                        themeMode = AppThemeMode.Companion.fromCode(snapshot.settings.themeModeCode),
-                        colorSchemeMode = AppColorSchemeMode.Companion.fromCode(snapshot.settings.colorSchemeModeCode),
-                        reminders = reminders,
-                        backupFolderUri = snapshot.settings.backupFolderUri,
-                        backupFolderName = snapshot.settings.backupFolderName,
-                        lastBackupAtMillis = snapshot.settings.lastBackupAtMillis
+                        expenseCount = update.expenseCount,
+                        categories = update.editor.categories,
+                        tags = update.editor.tags,
+                        baseCurrency = currencyDisplayFormat(update.editor.baseCurrencyCode),
+                        language = AppLanguage.Companion.fromCode(update.settings.languageCode),
+                        themeMode = AppThemeMode.Companion.fromCode(update.settings.themeModeCode),
+                        colorSchemeMode = AppColorSchemeMode.Companion.fromCode(update.settings.colorSchemeModeCode),
+                        reminders = update.reminders.sortedBy { reminder -> reminder.minutesSinceMidnight },
+                        backupFolderUri = update.settings.backupFolderUri,
+                        backupFolderName = update.settings.backupFolderName,
+                        lastBackupAtMillis = update.settings.lastBackupAtMillis
                     )
-                }
-                if (scheduledReminders != reminders) {
-                    scheduledReminders = reminders
-                    reminderScheduler.schedule(reminders)
-                }
-                if (lastBackupFolderUri != snapshot.settings.backupFolderUri) {
-                    lastBackupFolderUri = snapshot.settings.backupFolderUri
-                    if (lastBackupFolderUri != null) {
-                        backupScheduler.scheduleDailyBackup()
-                    } else {
-                        backupScheduler.cancelDailyBackup()
-                    }
                 }
             }
         }
     }
 
+    private data class SettingsUpdate(
+        val editor: ExpenseEditorSnapshot,
+        val reminders: List<ExpenseReminder>,
+        val settings: UserSettings,
+        val expenseCount: Int
+    )
+
     fun setTagUsageSort(sort: TagUsageSort) {
         _uiState.update { it.copy(tagUsageSort = sort) }
+    }
+
+    /** Starts/stops the aggregated tag query only while the tag usage screen is visible. */
+    fun setTagUsageScreenActive(active: Boolean) {
+        if (active) {
+            if (tagUsageStatsJob == null) {
+                tagUsageStatsJob = viewModelScope.launch {
+                    repository.observeTagUsageStats().collect { stats ->
+                        _uiState.update { it.copy(tagUsageStats = stats) }
+                    }
+                }
+            }
+        } else {
+            tagUsageStatsJob?.cancel()
+            tagUsageStatsJob = null
+            _uiState.update { it.copy(tagUsageStats = emptyList()) }
+        }
     }
 
     fun setLanguage(language: AppLanguage) {
@@ -189,9 +204,14 @@ class SettingsViewModel(
         }
     }
 
-    fun exportCsv(): String {
-        val state = _uiState.value
-        return formatSpendWiseCsv(state.expenses, state.categories)
+    fun exportCsv(onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            val csv = runCatching { repository.getBackupCsv() }.getOrElse {
+                _uiState.update { it.copy(message = "CSV export failed") }
+                return@launch
+            }
+            onReady(csv)
+        }
     }
 
     fun importCsv(csvText: String) {
@@ -206,7 +226,7 @@ class SettingsViewModel(
             val initialState = _uiState.value
             val timeZone = TimeZone.currentSystemDefault()
             val categoryByName = initialState.categories.associateBy { it.name.trim().lowercase() }.toMutableMap()
-            val duplicateKeys = initialState.expenses
+            val duplicateKeys = repository.getAllExpensesOnce()
                 .map { expense -> expense.csvDuplicateKey(initialState.categories, timeZone) }
                 .toMutableSet()
             var imported = 0
@@ -277,10 +297,10 @@ class SettingsViewModel(
     fun getSortedTagUsage(): List<TagUsage> {
         val state = _uiState.value
         return when (state.tagUsageSort) {
-            TagUsageSort.MostUsed -> state.tagUsage.sortedWith(compareByDescending<TagUsage> { it.expenseCount }.thenBy { it.name })
-            TagUsageSort.HighestSpending -> state.tagUsage.sortedByDescending { it.totalBaseAmountCents }
-            TagUsageSort.RecentlyUsed -> state.tagUsage.sortedByDescending { it.lastUsedAtMillis }
-            TagUsageSort.Alphabetical -> state.tagUsage.sortedBy { it.name }
+            TagUsageSort.MostUsed -> state.tagUsageStats.sortedWith(compareByDescending<TagUsage> { it.expenseCount }.thenBy { it.name })
+            TagUsageSort.HighestSpending -> state.tagUsageStats.sortedByDescending { it.totalBaseAmountCents }
+            TagUsageSort.RecentlyUsed -> state.tagUsageStats.sortedByDescending { it.lastUsedAtMillis }
+            TagUsageSort.Alphabetical -> state.tagUsageStats.sortedBy { it.name }
         }
     }
 
@@ -302,24 +322,6 @@ class SettingsViewModel(
         }
     }
 
-    fun setBackupFolderUri(uri: String?, name: String?) {
-        _uiState.update { it.copy(backupFolderUri = uri, backupFolderName = name) }
-        persistSettings()
-    }
-
-    fun restoreFromBackup(jsonContent: String, folderUri: String, folderName: String?) {
-        viewModelScope.launch {
-            try {
-                repository.restoreFromJson(jsonContent)
-                // update backup settings as well
-                setBackupFolderUri(folderUri, folderName)
-                _uiState.update { it.copy(message = "Restore successful") }
-            } catch (e: Exception) {
-                _uiState.update { it.copy(message = "Restore failed: ${e.message}") }
-            }
-        }
-    }
-
     fun consumeMessage() {
         _uiState.update { it.copy(message = null) }
     }
@@ -334,7 +336,8 @@ class SettingsViewModel(
                     themeModeCode = state.themeMode.code,
                     colorSchemeModeCode = state.colorSchemeMode.code,
                     backupFolderUri = state.backupFolderUri,
-                    backupFolderName = state.backupFolderName
+                    backupFolderName = state.backupFolderName,
+                    lastBackupAtMillis = state.lastBackupAtMillis
                 )
             )
         }

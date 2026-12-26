@@ -16,10 +16,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,8 +88,13 @@ internal fun CategoryReport(
     val transactionItems = remember(state.report, state.transactionFilters, selectedMonth, category.id) {
         reportViewModel.getCategoryTransactions(category.id, selectedMonth)
     }
-    val categoryPeriodTotal = monthTotals.sumOf { it.total }
-    val categoryPeriodAverage = activeCategoryMonthlyAverage(monthTotals)
+    val categoryPeriodTotal = remember(monthTotals) { monthTotals.sumOf { it.total } }
+    val categoryPeriodAverage = remember(monthTotals) { activeCategoryMonthlyAverage(monthTotals) }
+
+    DisposableEffect(reportViewModel) {
+        reportViewModel.setActive(ReportRouteKind.CategoryDetail, true)
+        onDispose { reportViewModel.setActive(ReportRouteKind.CategoryDetail, false) }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -111,7 +118,7 @@ internal fun CategoryReport(
                 actions = {
                     TransactionFiltersMenu(
                         categories = state.categories,
-                        tagUsage = state.tagUsage,
+                        tags = state.tags,
                         filters = state.transactionFilters,
                         currencyFormat = state.baseCurrency,
                         onTagClick = reportViewModel::toggleTagFilter,
@@ -130,6 +137,9 @@ internal fun CategoryReport(
                 .padding(top = padding.calculateTopPadding()),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
+            if (state.isLoading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+            }
             CategoryMonthlyColumnChart(
                 monthTotals = monthTotals,
                 averageAmount = categoryPeriodAverage,

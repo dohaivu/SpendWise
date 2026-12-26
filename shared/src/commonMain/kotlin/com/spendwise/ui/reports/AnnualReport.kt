@@ -20,10 +20,13 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -61,8 +64,13 @@ internal fun AnnualReport(
 ) {
     val year = state.selectedMonth.year
     val monthlyTotals = state.report.annualMonthlyTotals
-    val total = monthlyTotals.sumOf { it.totalBaseAmountCents }
-    val averageAmount = activeMonthlyAverage(monthlyTotals)
+    val total = remember(monthlyTotals) { monthlyTotals.sumOf { it.totalBaseAmountCents } }
+    val averageAmount = remember(monthlyTotals) { activeMonthlyAverage(monthlyTotals) }
+
+    DisposableEffect(reportViewModel) {
+        reportViewModel.setActive(ReportRouteKind.AnnualReport, true)
+        onDispose { reportViewModel.setActive(ReportRouteKind.AnnualReport, false) }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -84,7 +92,7 @@ internal fun AnnualReport(
                 actions = {
                     TransactionFiltersMenu(
                         categories = state.categories,
-                        tagUsage = state.tagUsage,
+                        tags = state.tags,
                         filters = state.transactionFilters,
                         currencyFormat = state.baseCurrency,
                         onTagClick = reportViewModel::toggleTagFilter,
@@ -97,6 +105,9 @@ internal fun AnnualReport(
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+            if (state.isLoading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+            }
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp)
@@ -137,9 +148,11 @@ private fun AnnualColumnChart(
     currencyFormat: CurrencyDisplayFormat,
     modifier: Modifier = Modifier
 ) {
-    val maxAmount = rows.maxOfOrNull { it.totalBaseAmountCents } ?: 0L
+    val maxAmount = remember(rows) { rows.maxOfOrNull { it.totalBaseAmountCents } ?: 0L }
     val axisMax = maxAmount.coerceAtLeast(1L)
-    val gridValues = listOf(axisMax, axisMax * 3 / 4, axisMax / 2, axisMax / 4, 0L)
+    val gridValues = remember(axisMax) {
+        listOf(axisMax, axisMax * 3 / 4, axisMax / 2, axisMax / 4, 0L)
+    }
     val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.38f)
     val averageLineColor = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant

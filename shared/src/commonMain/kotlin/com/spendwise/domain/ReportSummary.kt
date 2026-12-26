@@ -28,9 +28,10 @@ internal object ReportAggregator {
         entries: List<ExpenseEntry>,
         categories: List<Category>,
         selectedMonth: LocalDate,
-        filters: TransactionFilters
+        filters: TransactionFilters,
+        matchingTagExpenseIds: Set<Long>? = null
     ): ReportSummary {
-        val matcher = ExpenseMatcher.of(filters)
+        val matcher = ExpenseMatcher.of(filters, matchingTagExpenseIds)
         val year = selectedMonth.year
         val monthNumber = selectedMonth.month.number
         val categoryById = categories.associateBy { it.id }

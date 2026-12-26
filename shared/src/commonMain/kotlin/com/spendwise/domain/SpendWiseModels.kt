@@ -32,9 +32,18 @@ data class TagUsage(
     val name: String,
     val expenseCount: Int,
     val totalBaseAmountCents: Long,
-    val lastUsedAtMillis: Long,
-    val currentMonthAmountCents: Long = 0L,
-    val previousMonthAmountCents: Long = 0L
+    val lastUsedAtMillis: Long
+)
+
+data class TransactionDay(
+    val date: LocalDate,
+    val totalBaseAmountCents: Long,
+    val expenses: List<Expense>
+)
+
+data class TransactionTotals(
+    val expenseCount: Int = 0,
+    val totalBaseAmountCents: Long = 0L
 )
 
 data class DailyExpenseTotal(
@@ -58,7 +67,7 @@ data class CategoryReportRow(
 data class SpendWiseSnapshot(
     val categories: List<Category> = emptyList(),
     val expenses: List<Expense> = emptyList(),
-    val tagUsage: List<TagUsage> = emptyList(),
+    val tags: List<String> = emptyList(),
     val reminders: List<ExpenseReminder> = emptyList(),
     val settings: UserSettings = UserSettings()
 )

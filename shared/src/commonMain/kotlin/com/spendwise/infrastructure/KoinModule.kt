@@ -22,9 +22,7 @@ import com.spendwise.domain.usecase.GetDailyExpenseTotalsUseCase
 import com.spendwise.domain.usecase.GetAnnualMonthlyReportUseCase
 import com.spendwise.domain.usecase.GetExchangeRateUseCase
 import com.spendwise.domain.usecase.GetExpensesUseCase
-import com.spendwise.domain.usecase.GetKnownTagsUseCase
 import com.spendwise.domain.usecase.GetTagAutocompleteSuggestionsUseCase
-import com.spendwise.domain.usecase.GetTagUsageStatsUseCase
 import com.spendwise.domain.usecase.GetTransactionsByDateUseCase
 import com.spendwise.domain.usecase.GetTransactionsByFiltersUseCase
 import com.spendwise.domain.usecase.GetYearlyCategoryReportUseCase
@@ -39,6 +37,7 @@ import com.spendwise.ui.calendar.AllTransactionsViewModel
 import com.spendwise.ui.calendar.CalendarViewModel
 import com.spendwise.ui.expense.ExpenseViewModel
 import com.spendwise.ui.reports.ReportViewModel
+import com.spendwise.ui.settings.AppSettingsController
 import com.spendwise.ui.settings.SettingsViewModel
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
@@ -71,9 +70,10 @@ fun initKoin(config: KoinAppDeclaration? = null) =
 val provideInteractorModule = module {
     single { HttpClient() }
     single { FrankfurterExchangeRateClient(get()) }
-    single<SettingsRepository> { DataStoreSettingsRepository(get()) }
+    single<SettingsRepository> { DataStoreSettingsRepository(get(), get()) }
     single { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     single<ExpenseRepository> { RoomExpenseRepository(get(), get(), get(), get()) }
+    single { AppSettingsController(get(), get(), get(), get(), get()) }
     single { AddExpenseUseCase(get()) }
     single { UpdateExpenseUseCase(get()) }
     single { DeleteExpenseUseCase(get()) }
@@ -84,8 +84,6 @@ val provideInteractorModule = module {
     single { GetTransactionsByFiltersUseCase() }
     single { ParseTagsFromNoteUseCase() }
     single { GetTagAutocompleteSuggestionsUseCase() }
-    single { GetTagUsageStatsUseCase(get()) }
-    single { GetKnownTagsUseCase(get()) }
     single { GetDailyExpenseTotalsUseCase() }
     single { GetCategoryPieReportUseCase() }
     single { GetYearlyCategoryReportUseCase() }
@@ -109,8 +107,6 @@ val provideInteractorModule = module {
             getTransactionsByFilters = get(),
             parseTagsFromNote = get(),
             getTagAutocompleteSuggestions = get(),
-            getTagUsageStats = get(),
-            getKnownTags = get(),
             getDailyExpenseTotals = get(),
             getCategoryPieReport = get(),
             getYearlyCategoryReport = get(),
@@ -141,5 +137,5 @@ val provideViewModelModule = module {
     viewModel { CalendarViewModel(get()) }
     viewModel { AllTransactionsViewModel(get()) }
     viewModel { ReportViewModel(get()) }
-    viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get()) }
 }

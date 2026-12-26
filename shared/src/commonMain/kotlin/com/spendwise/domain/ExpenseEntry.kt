@@ -6,7 +6,7 @@ import kotlinx.datetime.toLocalDateTime
 
 /**
  * An expense enriched with the values that are expensive to derive: its display date in the
- * current time zone, its accent-free search text and its normalized tags.
+ * current time zone and its accent-free search text.
  *
  * Preparing these once per snapshot keeps filtering and grouping off the hot path (every
  * keystroke, every recomposition) and avoids repeated time zone conversions.
@@ -14,8 +14,7 @@ import kotlinx.datetime.toLocalDateTime
 class ExpenseEntry(
     val expense: Expense,
     val date: LocalDate,
-    val searchText: String,
-    val normalizedTags: List<String>
+    val searchText: String
 )
 
 /**
@@ -28,8 +27,7 @@ fun prepareExpenseEntries(expenses: List<Expense>, timeZone: TimeZone): List<Exp
         entries += ExpenseEntry(
             expense = expense,
             date = expense.localDate(timeZone),
-            searchText = expense.note.removeAccents().lowercase(),
-            normalizedTags = normalizeTags(expense.tags)
+            searchText = expense.note.removeAccents().lowercase()
         )
     }
     entries.sortWith(
@@ -41,36 +39,38 @@ fun prepareExpenseEntries(expenses: List<Expense>, timeZone: TimeZone): List<Exp
 
 /**
  * Pre-normalized [TransactionFilters] so a filter can be applied to many entries without
- * re-normalizing the query or the selected tags each time.
+ * re-normalizing the query each time. Tag matching is resolved by the database via
+ * [matchingTagExpenseIds]; when null while tags are selected, nothing matches until loaded.
  */
 internal class ExpenseMatcher private constructor(
     private val query: String,
     private val categoryId: Long?,
-    private val tags: Set<String>,
+    private val matchingTagExpenseIds: Set<Long>?,
     private val minAmountCents: Long
 ) {
     fun matches(entry: ExpenseEntry): Boolean {
-        if (categoryId != null && entry.expense.categoryId != categoryId) return false
+        val expense = entry.expense
+        if (categoryId != null && expense.categoryId != categoryId) return false
+        if (minAmountCents > 0L && expense.baseAmountCents < minAmountCents) return false
+        if (matchingTagExpenseIds != null && expense.id !in matchingTagExpenseIds) return false
         if (query.isNotEmpty() && !entry.searchText.contains(query)) return false
-        if (tags.isNotEmpty() && entry.normalizedTags.none { it in tags }) return false
-        if (minAmountCents > 0L && entry.expense.baseAmountCents < minAmountCents) return false
         return true
     }
 
     companion object {
-        fun of(filters: TransactionFilters): ExpenseMatcher {
+        fun of(
+            filters: TransactionFilters,
+            matchingTagExpenseIds: Set<Long>? = null
+        ): ExpenseMatcher {
             val query = if (filters.query.isBlank()) "" else filters.query.removeAccents().lowercase()
-            val tags: Set<String> = if (filters.selectedTags.isEmpty()) {
-                emptySet()
-            } else {
-                filters.selectedTags.mapNotNullTo(HashSet()) { tag ->
-                    TagParser.normalize(tag).ifEmpty { null }
-                }
+            val allowedTagExpenseIds = when {
+                filters.selectedTags.isEmpty() -> null
+                else -> matchingTagExpenseIds ?: emptySet()
             }
             return ExpenseMatcher(
                 query = query,
                 categoryId = filters.categoryId,
-                tags = tags,
+                matchingTagExpenseIds = allowedTagExpenseIds,
                 minAmountCents = filters.minAmountCents
             )
         }
@@ -79,13 +79,3 @@ internal class ExpenseMatcher private constructor(
 
 private fun Expense.localDate(timeZone: TimeZone): LocalDate =
     kotlin.time.Instant.fromEpochMilliseconds(spentAtMillis).toLocalDateTime(timeZone).date
-
-private fun normalizeTags(tags: List<String>): List<String> {
-    if (tags.isEmpty()) return emptyList()
-    val normalized = ArrayList<String>(tags.size)
-    for (tag in tags) {
-        val value = TagParser.normalize(tag)
-        if (value.isNotEmpty() && value !in normalized) normalized += value
-    }
-    return normalized
-}

@@ -3,6 +3,8 @@ package com.spendwise.ui.reports
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
@@ -11,14 +13,15 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -40,7 +43,10 @@ internal fun ReportScreen(
     onAnnualReportClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedReport by rememberSaveable { mutableStateOf(ReportPeriod.Month) }
+    DisposableEffect(reportViewModel) {
+        reportViewModel.setActive(ReportRouteKind.Overview, true)
+        onDispose { reportViewModel.setActive(ReportRouteKind.Overview, false) }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -54,7 +60,7 @@ internal fun ReportScreen(
                 actions = {
                     TransactionFiltersMenu(
                         categories = state.categories,
-                        tagUsage = state.tagUsage,
+                        tags = state.tags,
                         filters = state.transactionFilters,
                         currencyFormat = state.baseCurrency,
                         onTagClick = reportViewModel::toggleTagFilter,
@@ -92,12 +98,15 @@ internal fun ReportScreen(
                 .fillMaxSize()
                 .padding(top = padding.calculateTopPadding())
         ) {
+            if (state.isLoading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+            }
             ReportPeriodSwitcher(
-                selectedPeriod = selectedReport,
-                onPeriodSelected = { selectedReport = it },
+                selectedPeriod = state.overviewPeriod,
+                onPeriodSelected = reportViewModel::selectOverviewPeriod,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 0.dp)
             )
-            when (selectedReport) {
+            when (state.overviewPeriod) {
                 ReportPeriod.Month -> MonthCategoryReport(
                     state = state,
                     reportViewModel = reportViewModel,

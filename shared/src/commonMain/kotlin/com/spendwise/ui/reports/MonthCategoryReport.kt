@@ -61,7 +61,7 @@ internal fun MonthCategoryReport(
     modifier: Modifier = Modifier
 ) {
     val rows = state.report.monthCategoryRows
-    val total = rows.sumOf { it.totalBaseAmountCents }
+    val total = remember(rows) { rows.sumOf { it.totalBaseAmountCents } }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -131,14 +131,15 @@ internal fun CategoryPie(rows: List<CategoryReportRow>) {
             }
         }
     }
+    val slices = remember(rows) {
+        rows.map { row ->
+            PieChart.Slice(fill = Fill(Color(row.category.color.toInt())))
+        }.ifEmpty {
+            listOf(PieChart.Slice(fill = Fill(Color.Transparent)))
+        }
+    }
     val pieChart = rememberPieChart(
-        sliceProvider = PieChart.SliceProvider.series(
-            rows.map { row ->
-                PieChart.Slice(fill = Fill(Color(row.category.color.toInt())))
-            }.ifEmpty {
-                listOf(PieChart.Slice(fill = Fill(Color.Transparent)))
-            }
-        ),
+        sliceProvider = PieChart.SliceProvider.series(slices),
         innerSize = PieSize.Inner.fixed(74.dp),
         spacing = 2.dp
     )

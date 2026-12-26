@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.spendwise.domain.Category
-import com.spendwise.domain.TagUsage
 import com.spendwise.domain.TransactionFilters
 import org.jetbrains.compose.resources.stringResource
 import spendwise.shared.generated.resources.Res
@@ -81,7 +80,7 @@ internal fun currencyFilterSliderConfig(currencyFormat: CurrencyDisplayFormat): 
 @Composable
 internal fun TransactionFiltersPanel(
     categories: List<Category>,
-    tagUsage: List<TagUsage>,
+    tags: List<String>,
     filters: TransactionFilters,
     modifier: Modifier = Modifier,
     isCollapsed: Boolean = true,
@@ -121,7 +120,7 @@ internal fun TransactionFiltersPanel(
             if (!expanded) return@Column
         }
 
-        if (tagUsage.isNotEmpty()) {
+        if (tags.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -129,11 +128,11 @@ internal fun TransactionFiltersPanel(
                     .height(32.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                tagUsage.forEach { usage ->
+                tags.forEach { tag ->
                     FilterChip(
-                        selected = usage.name in filters.selectedTags,
-                        onClick = { onTagClick(usage.name) },
-                        label = { Text("#${usage.name}") },
+                        selected = tag in filters.selectedTags,
+                        onClick = { onTagClick(tag) },
+                        label = { Text("#$tag") },
                         shape = CircleShape,
                         colors = FilterChipDefaults.filterChipColors(
                             labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -143,7 +142,7 @@ internal fun TransactionFiltersPanel(
                         ),
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
-                            selected = usage.name in filters.selectedTags,
+                            selected = tag in filters.selectedTags,
                             borderColor = MaterialTheme.colorScheme.outlineVariant,
                             selectedBorderColor = MaterialTheme.colorScheme.primary
                         ),
@@ -274,7 +273,7 @@ internal fun TransactionFiltersPanel(
 @Composable
 internal fun TransactionFiltersMenu(
     categories: List<Category>,
-    tagUsage: List<TagUsage>,
+    tags: List<String>,
     filters: TransactionFilters,
     currencyFormat: CurrencyDisplayFormat = CurrencyDisplayFormat.default(),
     onTagClick: (String) -> Unit,
@@ -362,7 +361,7 @@ internal fun TransactionFiltersMenu(
                     ) {
                         TransactionFiltersPanel(
                             categories = categories,
-                            tagUsage = tagUsage,
+                            tags = tags,
                             filters = filters,
                             modifier = Modifier.padding(8.dp),
                             isCollapsed = false,

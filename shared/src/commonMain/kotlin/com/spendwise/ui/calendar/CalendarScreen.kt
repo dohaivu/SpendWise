@@ -29,10 +29,12 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,6 +96,11 @@ internal fun CalendarScreen(
     val transactionListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
 
+    DisposableEffect(calendarViewModel) {
+        calendarViewModel.setActive(true)
+        onDispose { calendarViewModel.setActive(false) }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -106,7 +113,7 @@ internal fun CalendarScreen(
                 actions = {
                     TransactionFiltersMenu(
                         categories = state.categories,
-                        tagUsage = state.tagUsage,
+                        tags = state.tags,
                         filters = state.transactionFilters,
                         currencyFormat = state.baseCurrency,
                         onTagClick = calendarViewModel::toggleTagFilter,
@@ -149,6 +156,9 @@ internal fun CalendarScreen(
                 selectedPeriod = state.selectedPeriod,
                 onPeriodSelected = calendarViewModel::selectPeriod
             )
+            if (state.isLoading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+            }
             when (state.selectedPeriod) {
                 ReportPeriod.Month -> {
                     MonthHeader(

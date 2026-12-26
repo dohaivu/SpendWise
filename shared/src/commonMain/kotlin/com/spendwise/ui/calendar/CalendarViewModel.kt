@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.spendwise.data.ExpenseRepository
 import com.spendwise.data.ExpenseWindow
 import com.spendwise.domain.ExpenseEntry
+import com.spendwise.domain.SpendWiseSnapshot
 import com.spendwise.domain.TagParser
 import com.spendwise.domain.TransactionFilters
 import com.spendwise.domain.prepareExpenseEntries
@@ -21,10 +22,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.DateTimeUnit
@@ -36,7 +38,7 @@ import kotlinx.datetime.plus
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CalendarViewModel(
-    repository: ExpenseRepository
+    private val repository: ExpenseRepository
 ) : ViewModel() {
     private val timeZone: TimeZone = TimeZone.currentSystemDefault()
 
@@ -44,42 +46,120 @@ class CalendarViewModel(
     val uiState: StateFlow<CalendarUiState> = _uiState.asStateFlow()
 
     /** The period currently displayed. Changing it re-subscribes to a narrower database query. */
-    private val requestedWindow = MutableStateFlow(windowFor(_uiState.value))
+    private val requestedWindow = MutableStateFlow(
+        windowFor(_uiState.value.selectedPeriod, _uiState.value.selectedMonth)
+    )
+    private val selectedTagsFlow = MutableStateFlow(_uiState.value.transactionFilters.selectedTags)
 
     /** Expenses for [requestedWindow], prepared once per emission so filtering is allocation-free. */
     private var entries: List<ExpenseEntry> = emptyList()
+    private var matchingTagExpenseIds: Set<Long>? = null
+    private var lastSnapshot: SpendWiseSnapshot? = null
 
     private var queryRefreshJob: Job? = null
+    private var collectionJob: Job? = null
+    private var hasLoaded = false
 
-    init {
-        viewModelScope.launch {
-            requestedWindow
-                .flatMapLatest { window -> repository.observeSnapshot(window).map { window to it } }
-                .collect { (window, snapshot) ->
+    /** Recently visited windows so navigating back and forth is instant. */
+    private val entryCache = CalendarWindowCache()
+
+    /**
+     * Starts/stops database observation based on screen visibility. The view model is
+     * activity-scoped, so without this it would keep querying and rebuilding after leaving
+     * the Calendar tab.
+     */
+    fun setActive(active: Boolean) {
+        if (active) {
+            if (!hasLoaded) {
+                _uiState.update { it.copy(isLoading = true) }
+            }
+            if (collectionJob == null) {
+                collectionJob = viewModelScope.launch { collectWindowSnapshots() }
+            }
+        } else {
+            collectionJob?.cancel()
+            collectionJob = null
+            entryCache.clear()
+            lastSnapshot = null
+            matchingTagExpenseIds = null
+            _uiState.update { it.copy(isLoading = false) }
+        }
+    }
+
+    private suspend fun collectWindowSnapshots() {
+        requestedWindow
+            .flatMapLatest { window ->
+                var isFirstSnapshotEmission = true
+                val snapshots = repository.observeSnapshot(window).map { snapshot ->
+                    val first = isFirstSnapshotEmission
+                    isFirstSnapshotEmission = false
+                    SnapshotEmission(snapshot, first)
+                }
+                val matchingIds = selectedTagsFlow.flatMapLatest { tags ->
+                    if (tags.isEmpty()) {
+                        flowOf<Set<Long>?>(null)
+                    } else {
+                        repository.observeExpenseIdsForTags(tags, window)
+                    }
+                }
+                combine(snapshots, matchingIds) { snapshotEmission, ids ->
+                    WindowEmission(
+                        window = window,
+                        snapshot = snapshotEmission.snapshot,
+                        isFirstSnapshotEmission = snapshotEmission.isFirstEmission,
+                        matchingTagExpenseIds = ids
+                    )
+                }
+            }
+            .collect { emission ->
+                val window = emission.window
+                if (requestedWindow.value != window) return@collect
+                val snapshot = emission.snapshot
+                val snapshotChanged = snapshot !== lastSnapshot
+                if (snapshotChanged) {
                     val prepared = withContext(Dispatchers.Default) {
                         prepareExpenseEntries(snapshot.expenses, timeZone)
                     }
                     // A newer period superseded this one while the data was being prepared.
                     if (requestedWindow.value != window) return@collect
-                    queryRefreshJob?.cancel()
+                    hasLoaded = true
                     entries = prepared
-                    val baseCurrency = currencyDisplayFormat(snapshot.settings.baseCurrencyCode)
-                    _uiState.update { state ->
-                        state.copy(
-                            categories = snapshot.categories,
-                            tagUsage = snapshot.tagUsage,
-                            baseCurrency = baseCurrency,
-                            calendarData = CalendarDataBuilder.build(
-                                entries = prepared,
-                                period = state.selectedPeriod,
-                                month = state.selectedMonth,
-                                filters = state.transactionFilters
-                            )
-                        )
-                    }
+                    lastSnapshot = snapshot
+                    // A fresh database emission means other cached windows may be stale too.
+                    entryCache.put(window, prepared, clearOthers = !emission.isFirstSnapshotEmission)
                 }
-        }
+                queryRefreshJob?.cancel()
+                matchingTagExpenseIds = emission.matchingTagExpenseIds
+                val baseCurrency = currencyDisplayFormat(snapshot.settings.baseCurrencyCode)
+                _uiState.update { state ->
+                    state.copy(
+                        categories = snapshot.categories,
+                        tags = snapshot.tags,
+                        baseCurrency = baseCurrency,
+                        calendarData = CalendarDataBuilder.build(
+                            entries = entries,
+                            period = state.selectedPeriod,
+                            month = state.selectedMonth,
+                            filters = state.transactionFilters,
+                            matchingTagExpenseIds = matchingTagExpenseIds
+                        ),
+                        isLoading = false
+                    )
+                }
+            }
     }
+
+    private data class SnapshotEmission(
+        val snapshot: SpendWiseSnapshot,
+        val isFirstEmission: Boolean
+    )
+
+    private data class WindowEmission(
+        val window: ExpenseWindow,
+        val snapshot: SpendWiseSnapshot,
+        val isFirstSnapshotEmission: Boolean,
+        val matchingTagExpenseIds: Set<Long>?
+    )
 
     fun selectMonth(month: LocalDate) = changePeriod(selectedMonth = month.firstDayOfMonth())
 
@@ -104,14 +184,15 @@ class CalendarViewModel(
 
     fun toggleTagFilter(tag: String) {
         val normalized = TagParser.normalize(tag)
-        updateFilters { filters ->
-            val next = if (normalized in filters.selectedTags) {
-                filters.selectedTags - normalized
-            } else {
-                filters.selectedTags + normalized
-            }
-            filters.copy(selectedTags = next)
+        val currentTags = _uiState.value.transactionFilters.selectedTags
+        val nextTags = if (normalized in currentTags) {
+            currentTags - normalized
+        } else {
+            currentTags + normalized
         }
+        matchingTagExpenseIds = null
+        selectedTagsFlow.value = nextTags
+        updateFilters { it.copy(selectedTags = nextTags) }
     }
 
     fun updateTransactionCategory(categoryId: Long?) {
@@ -132,15 +213,38 @@ class CalendarViewModel(
         selectedPeriod: ReportPeriod = _uiState.value.selectedPeriod
     ) {
         queryRefreshJob?.cancel()
-        val state = _uiState.updateAndGet { current ->
+        val newWindow = windowFor(selectedPeriod, selectedMonth)
+        val windowChanged = newWindow != requestedWindow.value
+        val cachedEntries = if (windowChanged) entryCache[newWindow] else null
+
+        if (windowChanged) {
+            entries = cachedEntries ?: emptyList()
+            matchingTagExpenseIds = null
+        }
+        _uiState.update { current ->
             val next = current.copy(
                 selectedMonth = selectedMonth,
                 selectedDate = selectedDate,
                 selectedPeriod = selectedPeriod
             )
-            next.copy(calendarData = buildFrom(next))
+            when {
+                !windowChanged -> next
+                cachedEntries != null -> next.copy(
+                    calendarData = CalendarDataBuilder.build(
+                        entries = cachedEntries,
+                        period = selectedPeriod,
+                        month = selectedMonth,
+                        filters = current.transactionFilters,
+                        matchingTagExpenseIds = matchingTagExpenseIds
+                    ),
+                    isLoading = false
+                )
+                else -> next.copy(calendarData = CalendarData(), isLoading = true)
+            }
         }
-        requestedWindow.value = windowFor(state)
+        if (windowChanged) {
+            requestedWindow.value = newWindow
+        }
     }
 
     private fun updateFilters(
@@ -153,7 +257,15 @@ class CalendarViewModel(
             if (debounce) {
                 next
             } else {
-                next.copy(calendarData = CalendarDataBuilder.build(entries, next.selectedPeriod, next.selectedMonth, filters))
+                next.copy(
+                    calendarData = CalendarDataBuilder.build(
+                        entries = entries,
+                        period = next.selectedPeriod,
+                        month = next.selectedMonth,
+                        filters = filters,
+                        matchingTagExpenseIds = matchingTagExpenseIds
+                    )
+                )
             }
         }
         queryRefreshJob?.cancel()
@@ -163,16 +275,19 @@ class CalendarViewModel(
             delay(QUERY_DEBOUNCE_MILLIS)
             val state = _uiState.value
             val snapshotEntries = entries
+            val snapshotTagIds = matchingTagExpenseIds
             val data = withContext(Dispatchers.Default) {
                 CalendarDataBuilder.build(
                     entries = snapshotEntries,
                     period = state.selectedPeriod,
                     month = state.selectedMonth,
-                    filters = state.transactionFilters
+                    filters = state.transactionFilters,
+                    matchingTagExpenseIds = snapshotTagIds
                 )
             }
             _uiState.update { current ->
                 val isStillCurrent = entries === snapshotEntries &&
+                    matchingTagExpenseIds == snapshotTagIds &&
                     current.transactionFilters == state.transactionFilters &&
                     current.selectedMonth == state.selectedMonth &&
                     current.selectedPeriod == state.selectedPeriod
@@ -180,17 +295,6 @@ class CalendarViewModel(
             }
         }
     }
-
-    private fun buildFrom(state: CalendarUiState): CalendarData =
-        CalendarDataBuilder.build(
-            entries = entries,
-            period = state.selectedPeriod,
-            month = state.selectedMonth,
-            filters = state.transactionFilters
-        )
-
-    private fun windowFor(state: CalendarUiState): ExpenseWindow =
-        windowFor(state.selectedPeriod, state.selectedMonth)
 
     private fun windowFor(period: ReportPeriod, month: LocalDate): ExpenseWindow {
         val start = when (period) {

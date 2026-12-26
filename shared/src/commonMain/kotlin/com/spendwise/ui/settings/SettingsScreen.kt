@@ -5,6 +5,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,9 +23,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -36,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.ui.NavDisplay
@@ -66,6 +72,16 @@ internal fun SettingsScreen(
 ) {
     val backStack = remember { mutableStateListOf<NavKey>(SettingsRoute.Home) }
     val backState = rememberNavigationEventState(NavigationEventInfo.None)
+    val message by remember(settingsViewModel) {
+        settingsViewModel.uiState.map { it.message }.distinctUntilChanged()
+    }.collectAsState(null)
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(message) {
+        val currentMessage = message ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(currentMessage)
+        settingsViewModel.consumeMessage()
+    }
 
     fun push(route: NavKey) {
         if (backStack.lastOrNull() != route) {
@@ -85,8 +101,9 @@ internal fun SettingsScreen(
         onBackCompleted = { pop() }
     )
 
+    Box(modifier = modifier.fillMaxSize()) {
     NavDisplay(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         backStack = backStack,
         onBack = { pop() },
         transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
@@ -164,6 +181,11 @@ internal fun SettingsScreen(
             }
         }
     )
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -238,7 +260,7 @@ private fun SettingsHomeScreen(
                 item {
                     SettingsRow(
                         title = stringResource(Res.string.tags),
-                        subtitle = stringResource(Res.string.tracked_tags_count, state.tagUsage.size),
+                        subtitle = stringResource(Res.string.tracked_tags_count, state.tags.size),
                         onClick = onTagUsage
                     )
                 }
@@ -271,9 +293,9 @@ private fun SettingsHomeScreen(
                         Text(
                             stringResource(
                                 Res.string.data_summary,
-                                state.expenses.size,
+                                state.expenseCount,
                                 state.categories.size,
-                                state.tagUsage.size
+                                state.tags.size
                             ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -9,6 +9,7 @@ import androidx.room3.Transaction
 import androidx.room3.Update
 import androidx.room3.Upsert
 import com.spendwise.domain.TagParser
+import com.spendwise.domain.removeAccents
 import kotlinx.coroutines.flow.Flow
 import kotlin.math.max
 
@@ -93,6 +94,63 @@ interface SpendWiseDao {
     @Query("SELECT * FROM expenses ORDER BY spentAtMillis DESC, id DESC")
     suspend fun getAllExpensesOnce(): List<ExpenseEntity>
 
+    @Query(
+        """
+        SELECT * FROM expenses
+        WHERE (:categoryId IS NULL OR categoryId = :categoryId)
+          AND baseAmountCents >= :minAmountCents
+          AND (:normalizedQuery = '' OR instr(normalizedNote, :normalizedQuery) > 0)
+          AND (:hasTags = 0 OR EXISTS (
+              SELECT 1 FROM expense_tags
+              WHERE expense_tags.expenseId = expenses.id
+                AND expense_tags.tagName IN (:tags)
+          ))
+        ORDER BY spentAtMillis DESC, id DESC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun getFilteredExpensesPage(
+        categoryId: Long?,
+        minAmountCents: Long,
+        normalizedQuery: String,
+        hasTags: Int,
+        tags: List<String>,
+        limit: Int,
+        offset: Int
+    ): List<ExpenseEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) AS expenseCount,
+               COALESCE(SUM(baseAmountCents), 0) AS totalBaseAmountCents
+        FROM expenses
+        WHERE (:categoryId IS NULL OR categoryId = :categoryId)
+          AND baseAmountCents >= :minAmountCents
+          AND (:normalizedQuery = '' OR instr(normalizedNote, :normalizedQuery) > 0)
+          AND (:hasTags = 0 OR EXISTS (
+              SELECT 1 FROM expense_tags
+              WHERE expense_tags.expenseId = expenses.id
+                AND expense_tags.tagName IN (:tags)
+          ))
+        """
+    )
+    fun observeFilteredExpenseTotals(
+        categoryId: Long?,
+        minAmountCents: Long,
+        normalizedQuery: String,
+        hasTags: Int,
+        tags: List<String>
+    ): Flow<TransactionTotalsRow>
+
+    @Query("SELECT COUNT(*) || ':' || COALESCE(MAX(updatedAtMillis), 0) FROM expenses")
+    fun observeExpenseChangeSignal(): Flow<String>
+
+    @Query("SELECT COUNT(*) FROM expenses")
+    fun observeExpenseCount(): Flow<Int>
+
+    @Query("SELECT MAX(updatedAtMillis) FROM expenses")
+    suspend fun getLatestExpenseUpdatedAtMillis(): Long?
+
     @Query("SELECT * FROM expenses WHERE id = :id")
     suspend fun getExpense(id: Long): ExpenseEntity?
 
@@ -136,42 +194,43 @@ interface SpendWiseDao {
     @Query("DELETE FROM tags WHERE normalizedName = :tagName")
     suspend fun deleteTagEntity(tagName: String)
 
-    @Query("SELECT * FROM tags ORDER BY lastUsedAtMillis DESC")
-    fun observeTags(): Flow<List<TagEntity>>
-
-    @Query("SELECT * FROM expense_tags")
-    fun observeExpenseTags(): Flow<List<ExpenseTagEntity>>
+    /** Lightweight tag names ordered by recent use; no expense joins or aggregation. */
+    @Query("SELECT displayName FROM tags ORDER BY lastUsedAtMillis DESC, displayName")
+    fun observeTagNames(): Flow<List<String>>
 
     @Query(
         """
-        SELECT expense_tags.* FROM expense_tags
+        SELECT DISTINCT expense_tags.expenseId FROM expense_tags
         INNER JOIN expenses ON expenses.id = expense_tags.expenseId
-        WHERE expenses.spentAtMillis >= :startMillis AND expenses.spentAtMillis < :endMillis
+        WHERE expense_tags.tagName IN (:tags)
+          AND expenses.spentAtMillis >= :startMillis
+          AND expenses.spentAtMillis < :endMillis
         """
     )
-    fun observeExpenseTagsInRange(startMillis: Long, endMillis: Long): Flow<List<ExpenseTagEntity>>
+    fun observeExpenseIdsForTagsInRange(
+        tags: List<String>,
+        startMillis: Long,
+        endMillis: Long
+    ): Flow<List<Long>>
+
+    @Query(
+        """
+        SELECT DISTINCT expenseId FROM expense_tags
+        WHERE tagName IN (:tags)
+        """
+    )
+    fun observeExpenseIdsForTags(tags: List<String>): Flow<List<Long>>
 
     /**
-     * Aggregates tag statistics in a single pass instead of filtering the whole expense list once
-     * per tag. Month boundaries are passed in as epoch millis so month bucketing stays in the
-     * caller's time zone.
+     * Full tag statistics, only needed by the Settings tag usage screen. Screens that just need
+     * tag names should use [observeTagNames] instead.
      */
     @Query(
         """
         SELECT tags.displayName AS name,
                tags.lastUsedAtMillis AS lastUsedAtMillis,
                COUNT(expenses.id) AS expenseCount,
-               COALESCE(SUM(expenses.baseAmountCents), 0) AS totalBaseAmountCents,
-               COALESCE(SUM(
-                   CASE WHEN expenses.spentAtMillis >= :currentMonthStartMillis
-                        AND expenses.spentAtMillis < :nextMonthStartMillis
-                        THEN expenses.baseAmountCents ELSE 0 END
-               ), 0) AS currentMonthAmountCents,
-               COALESCE(SUM(
-                   CASE WHEN expenses.spentAtMillis >= :previousMonthStartMillis
-                        AND expenses.spentAtMillis < :currentMonthStartMillis
-                        THEN expenses.baseAmountCents ELSE 0 END
-               ), 0) AS previousMonthAmountCents
+               COALESCE(SUM(expenses.baseAmountCents), 0) AS totalBaseAmountCents
         FROM tags
         LEFT JOIN expense_tags ON expense_tags.tagName = tags.normalizedName
         LEFT JOIN expenses ON expenses.id = expense_tags.expenseId
@@ -179,11 +238,7 @@ interface SpendWiseDao {
         ORDER BY expenseCount DESC, tags.displayName
         """
     )
-    fun observeTagUsage(
-        currentMonthStartMillis: Long,
-        nextMonthStartMillis: Long,
-        previousMonthStartMillis: Long
-    ): Flow<List<TagUsageRow>>
+    fun observeTagUsage(): Flow<List<TagUsageRow>>
 
     @Transaction
     suspend fun insertExpenseWithTags(expense: ExpenseEntity, tags: List<TagEntity>): Long {
@@ -228,7 +283,13 @@ interface SpendWiseDao {
 
         expenses.forEach { expense ->
             val renamedNote = TagParser.renameTagInNote(expense.note, oldNormalized, newNormalized)
-            updateExpense(expense.copy(note = renamedNote, updatedAtMillis = nowMillis))
+            updateExpense(
+                expense.copy(
+                    note = renamedNote,
+                    normalizedNote = renamedNote.removeAccents().lowercase(),
+                    updatedAtMillis = nowMillis
+                )
+            )
             insertExpenseTags(listOf(ExpenseTagEntity(expenseId = expense.id, tagName = newNormalized)))
             deleteExpenseTagRef(expense.id, oldNormalized)
         }
@@ -242,7 +303,13 @@ interface SpendWiseDao {
 
         getExpensesForTag(normalized).forEach { expense ->
             val nextNote = TagParser.removeTagFromNote(expense.note, normalized)
-            updateExpense(expense.copy(note = nextNote, updatedAtMillis = nowMillis))
+            updateExpense(
+                expense.copy(
+                    note = nextNote,
+                    normalizedNote = nextNote.removeAccents().lowercase(),
+                    updatedAtMillis = nowMillis
+                )
+            )
         }
         deleteExpenseTagRefs(normalized)
         deleteTagEntity(normalized)
@@ -314,7 +381,10 @@ data class TagUsageRow(
     val name: String,
     val lastUsedAtMillis: Long,
     val expenseCount: Long?,
-    val totalBaseAmountCents: Long?,
-    val currentMonthAmountCents: Long?,
-    val previousMonthAmountCents: Long?
+    val totalBaseAmountCents: Long?
+)
+
+data class TransactionTotalsRow(
+    val expenseCount: Long,
+    val totalBaseAmountCents: Long
 )
