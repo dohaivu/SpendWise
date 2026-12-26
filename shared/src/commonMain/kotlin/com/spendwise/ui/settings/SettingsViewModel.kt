@@ -3,6 +3,7 @@ package com.spendwise.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.spendwise.data.CsvExpenseRow
+import com.spendwise.data.ExpenseEditorSnapshot
 import com.spendwise.data.ExpenseRepository
 import com.spendwise.data.SettingsRepository
 import com.spendwise.data.csvDuplicateKey
@@ -72,7 +73,7 @@ class SettingsViewModel(
     }
 
     private data class SettingsUpdate(
-        val editor: com.spendwise.data.ExpenseEditorSnapshot,
+        val editor: ExpenseEditorSnapshot,
         val reminders: List<ExpenseReminder>,
         val settings: UserSettings,
         val expenseCount: Int
@@ -318,24 +319,6 @@ class SettingsViewModel(
         viewModelScope.launch {
             useCases.deleteTag(tag)
             _uiState.update { it.copy(message = "Tag deleted") }
-        }
-    }
-
-    fun setBackupFolderUri(uri: String?, name: String?) {
-        _uiState.update { it.copy(backupFolderUri = uri, backupFolderName = name) }
-        persistSettings()
-    }
-
-    fun restoreFromBackup(jsonContent: String, folderUri: String, folderName: String?) {
-        viewModelScope.launch {
-            try {
-                repository.restoreFromJson(jsonContent)
-                // update backup settings as well
-                setBackupFolderUri(folderUri, folderName)
-                _uiState.update { it.copy(message = "Restore successful") }
-            } catch (e: Exception) {
-                _uiState.update { it.copy(message = "Restore failed: ${e.message}") }
-            }
         }
     }
 

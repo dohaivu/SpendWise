@@ -46,7 +46,9 @@ class CalendarViewModel(
     val uiState: StateFlow<CalendarUiState> = _uiState.asStateFlow()
 
     /** The period currently displayed. Changing it re-subscribes to a narrower database query. */
-    private val requestedWindow = MutableStateFlow(windowFor(_uiState.value))
+    private val requestedWindow = MutableStateFlow(
+        windowFor(_uiState.value.selectedPeriod, _uiState.value.selectedMonth)
+    )
     private val selectedTagsFlow = MutableStateFlow(_uiState.value.transactionFilters.selectedTags)
 
     /** Expenses for [requestedWindow], prepared once per emission so filtering is allocation-free. */
@@ -293,9 +295,6 @@ class CalendarViewModel(
             }
         }
     }
-
-    private fun windowFor(state: CalendarUiState): ExpenseWindow =
-        windowFor(state.selectedPeriod, state.selectedMonth)
 
     private fun windowFor(period: ReportPeriod, month: LocalDate): ExpenseWindow {
         val start = when (period) {

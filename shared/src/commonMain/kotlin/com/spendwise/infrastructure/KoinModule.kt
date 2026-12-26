@@ -22,9 +22,7 @@ import com.spendwise.domain.usecase.GetDailyExpenseTotalsUseCase
 import com.spendwise.domain.usecase.GetAnnualMonthlyReportUseCase
 import com.spendwise.domain.usecase.GetExchangeRateUseCase
 import com.spendwise.domain.usecase.GetExpensesUseCase
-import com.spendwise.domain.usecase.GetKnownTagsUseCase
 import com.spendwise.domain.usecase.GetTagAutocompleteSuggestionsUseCase
-import com.spendwise.domain.usecase.GetTagUsageStatsUseCase
 import com.spendwise.domain.usecase.GetTransactionsByDateUseCase
 import com.spendwise.domain.usecase.GetTransactionsByFiltersUseCase
 import com.spendwise.domain.usecase.GetYearlyCategoryReportUseCase
@@ -86,8 +84,6 @@ val provideInteractorModule = module {
     single { GetTransactionsByFiltersUseCase() }
     single { ParseTagsFromNoteUseCase() }
     single { GetTagAutocompleteSuggestionsUseCase() }
-    single { GetTagUsageStatsUseCase(get()) }
-    single { GetKnownTagsUseCase(get()) }
     single { GetDailyExpenseTotalsUseCase() }
     single { GetCategoryPieReportUseCase() }
     single { GetYearlyCategoryReportUseCase() }
@@ -111,8 +107,6 @@ val provideInteractorModule = module {
             getTransactionsByFilters = get(),
             parseTagsFromNote = get(),
             getTagAutocompleteSuggestions = get(),
-            getTagUsageStats = get(),
-            getKnownTags = get(),
             getDailyExpenseTotals = get(),
             getCategoryPieReport = get(),
             getYearlyCategoryReport = get(),

@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.datetime.TimeZone
+import kotlinx.serialization.json.Json
 import kotlin.time.Clock
 
 /**
@@ -58,9 +59,6 @@ interface ExpenseRepository {
 
     /** Observes categories, tag names and settings without loading any expense rows. */
     fun observeEditorSnapshot(): Flow<ExpenseEditorSnapshot>
-
-    /** Observes tag names ordered by recent use, without any expense joins. */
-    fun observeTagNames(): Flow<List<String>>
 
     /** Observes aggregated tag statistics; only subscribe while the tag usage screen is visible. */
     fun observeTagUsageStats(): Flow<List<TagUsage>>
@@ -129,7 +127,7 @@ class RoomExpenseRepository(
     // from running once per collector.
     private val snapshot: Flow<SpendWiseSnapshot> = buildSnapshot(
         expensesFlow = dao.observeExpenses().map { entities ->
-            entities.map { it.toDomain(emptyList()) }
+            entities.map { it.toDomain() }
         }
     ).shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
 
@@ -147,7 +145,7 @@ class RoomExpenseRepository(
     override fun observeSnapshot(window: ExpenseWindow): Flow<SpendWiseSnapshot> =
         buildSnapshot(
             expensesFlow = dao.observeExpensesInRange(window.startMillis, window.endMillis)
-                .map { entities -> entities.map { it.toDomain(emptyList()) } }
+                .map { entities -> entities.map { it.toDomain() } }
         )
 
     override fun observeEditorSnapshot(): Flow<ExpenseEditorSnapshot> =
@@ -163,18 +161,13 @@ class RoomExpenseRepository(
             )
         }
 
-    override fun observeTagNames(): Flow<List<String>> = tagNames
-
     override fun observeTagUsageStats(): Flow<List<TagUsage>> = tagUsageStats
 
     override fun observeExpenseIdsForTags(
         tags: Set<String>,
         window: ExpenseWindow?
     ): Flow<Set<Long>> {
-        val normalizedTags = tags
-            .mapNotNullTo(mutableSetOf()) { tag -> TagParser.normalize(tag).ifEmpty { null } }
-            .sorted()
-        if (normalizedTags.isEmpty()) return flowOf(emptySet())
+        val normalizedTags = normalizeFilterTags(tags).ifEmpty { return flowOf(emptySet()) }
         val idsFlow = if (window == null) {
             dao.observeExpenseIdsForTags(normalizedTags)
         } else {
@@ -192,43 +185,56 @@ class RoomExpenseRepository(
     override fun transactionsPagingSource(
         filters: TransactionFilters
     ): PagingSource<Int, TransactionDay> {
-        val query = filters.query.ifBlank { "" }.removeAccents().lowercase()
-        val tags = normalizeFilterTags(filters.selectedTags)
-        val tagArgs = tags.ifEmpty { listOf("") }
-        val hasTags = if (tags.isEmpty()) 0 else 1
+        val params = filters.toQueryParams()
         return DayGroupedTransactionPagingSource(
             loadExpenses = { offset, limit ->
                 dao.getFilteredExpensesPage(
-                    categoryId = filters.categoryId,
-                    minAmountCents = filters.minAmountCents,
-                    normalizedQuery = query,
-                    hasTags = hasTags,
-                    tags = tagArgs,
+                    categoryId = params.categoryId,
+                    minAmountCents = params.minAmountCents,
+                    normalizedQuery = params.normalizedQuery,
+                    hasTags = params.hasTags,
+                    tags = params.tags,
                     limit = limit,
                     offset = offset
-                ).map { it.toDomain(emptyList()) }
+                ).map { it.toDomain() }
             },
             timeZone = TimeZone.currentSystemDefault()
         )
     }
 
     override fun observeTransactionTotals(filters: TransactionFilters): Flow<TransactionTotals> {
-        val query = filters.query.ifBlank { "" }.removeAccents().lowercase()
-        val tags = normalizeFilterTags(filters.selectedTags)
-        val tagArgs = tags.ifEmpty { listOf("") }
-        val hasTags = if (tags.isEmpty()) 0 else 1
+        val params = filters.toQueryParams()
         return dao.observeFilteredExpenseTotals(
-            categoryId = filters.categoryId,
-            minAmountCents = filters.minAmountCents,
-            normalizedQuery = query,
-            hasTags = hasTags,
-            tags = tagArgs
+            categoryId = params.categoryId,
+            minAmountCents = params.minAmountCents,
+            normalizedQuery = params.normalizedQuery,
+            hasTags = params.hasTags,
+            tags = params.tags
         ).map { row ->
             TransactionTotals(
                 expenseCount = row.expenseCount.toInt(),
                 totalBaseAmountCents = row.totalBaseAmountCents
             )
         }
+    }
+
+    private data class FilterQueryParams(
+        val categoryId: Long?,
+        val minAmountCents: Long,
+        val normalizedQuery: String,
+        val hasTags: Int,
+        val tags: List<String>
+    )
+
+    private fun TransactionFilters.toQueryParams(): FilterQueryParams {
+        val normalizedTags = normalizeFilterTags(selectedTags)
+        return FilterQueryParams(
+            categoryId = categoryId,
+            minAmountCents = minAmountCents,
+            normalizedQuery = query.ifBlank { "" }.removeAccents().lowercase(),
+            hasTags = if (normalizedTags.isEmpty()) 0 else 1,
+            tags = normalizedTags.ifEmpty { listOf("") }
+        )
     }
 
     private fun normalizeFilterTags(tags: Set<String>): List<String> =
@@ -245,7 +251,7 @@ class RoomExpenseRepository(
         dao.getLatestExpenseUpdatedAtMillis()
 
     override suspend fun getAllExpensesOnce(): List<Expense> =
-        dao.getAllExpensesOnce().map { it.toDomain(emptyList()) }
+        dao.getAllExpensesOnce().map { it.toDomain() }
 
     private fun buildSnapshot(
         expensesFlow: Flow<List<Expense>>
@@ -298,11 +304,12 @@ class RoomExpenseRepository(
             updatedAtMillis = now
         )
         val tags = input.tags.map {
+            val normalized = TagParser.normalize(it)
             TagEntity(
-                normalizedName = TagParser.normalize(it),
-                displayName = TagParser.normalize(it),
+                normalizedName = normalized,
+                displayName = normalized,
                 createdAtMillis = now,
-            lastUsedAtMillis = now
+                lastUsedAtMillis = now
             )
         }
         if (input.originalCurrencyCode != input.baseCurrencyCode) {
@@ -399,36 +406,30 @@ class RoomExpenseRepository(
     }
 
     override suspend fun getBackupCsv(): String {
-        val expenses = dao.getAllExpensesOnce().map { it.toDomain(emptyList()) }
+        val expenses = dao.getAllExpensesOnce().map { it.toDomain() }
         val categories = dao.getAllCategoriesOnce().map { it.toDomain() }
         return formatSpendWiseCsv(expenses, categories)
     }
 
     override suspend fun getBackupJson(): String {
-        val expenses = dao.getAllExpensesOnce().map { it.toDomain(emptyList()) }
+        val expenses = dao.getAllExpensesOnce().map { it.toDomain() }
         val categories = dao.getAllCategoriesOnce().map { it.toDomain() }
         val settings = settingsRepository.settings.first()
-        
         val backup = SpendWiseBackup(
             expenses = expenses,
             categories = categories,
             settings = settings
         )
-        return kotlinx.serialization.json.Json { 
-            prettyPrint = true 
-            encodeDefaults = true
-        }.encodeToString(SpendWiseBackup.serializer(), backup)
+        return backupJson.encodeToString(SpendWiseBackup.serializer(), backup)
     }
 
     override suspend fun restoreFromJson(json: String) {
-        val backup = kotlinx.serialization.json.Json { 
-            ignoreUnknownKeys = true 
-        }.decodeFromString(SpendWiseBackup.serializer(), json)
+        val backup = backupJsonReader.decodeFromString(SpendWiseBackup.serializer(), json)
 
-        val categories = backup.categories.map { 
-            CategoryEntity(it.id, it.name, it.icon, it.color, it.sortOrder) 
+        val categories = backup.categories.map {
+            CategoryEntity(it.id, it.name, it.icon, it.color, it.sortOrder)
         }
-        val expenses = backup.expenses.map { 
+        val expenses = backup.expenses.map {
             ExpenseEntity(
                 id = it.id,
                 originalAmountCents = it.originalAmountCents,
@@ -444,15 +445,14 @@ class RoomExpenseRepository(
                 updatedAtMillis = it.updatedAtMillis
             )
         }
-        
+
         val tagMap = mutableMapOf<String, TagEntity>()
         val expenseTags = mutableListOf<ExpenseTagEntity>()
-        
         backup.expenses.forEach { expense ->
             expense.tags.forEach { tag ->
                 val normalized = TagParser.normalize(tag)
-                tagMap.getOrPut(normalized) {
-                    TagEntity(
+                if (normalized !in tagMap) {
+                    tagMap[normalized] = TagEntity(
                         normalizedName = normalized,
                         displayName = tag,
                         createdAtMillis = expense.createdAtMillis,
@@ -476,7 +476,7 @@ class RoomExpenseRepository(
             sortOrder = sortOrder
         )
 
-    private fun ExpenseEntity.toDomain(tags: List<String>): Expense =
+    private fun ExpenseEntity.toDomain(tags: List<String> = emptyList()): Expense =
         Expense(
             id = id,
             originalAmountCents = originalAmountCents,
@@ -523,5 +523,12 @@ class RoomExpenseRepository(
 
     private companion object {
         const val SNAPSHOT_STOP_TIMEOUT_MILLIS = 5_000L
+        val backupJson = Json {
+            prettyPrint = true
+            encodeDefaults = true
+        }
+        val backupJsonReader = Json {
+            ignoreUnknownKeys = true
+        }
     }
 }

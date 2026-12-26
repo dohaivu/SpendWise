@@ -51,19 +51,15 @@ class AllTransactionsViewModel(
         }.distinctUntilChanged()
 
     private val pagingRequest: Flow<TransactionRequest?> =
-        combine(activeFlow, activeFilters) { active, filters ->
-            if (active) filters else null
-        }
-            .distinctUntilChanged()
-            .flatMapLatest { filters ->
-                if (filters == null) {
-                    flowOf(null)
-                } else {
-                    repository.observeTransactionChangeVersion().map { version ->
-                        TransactionRequest(filters, version)
-                    }
+        filtersRequest.flatMapLatest { filters ->
+            if (filters == null) {
+                flowOf(null)
+            } else {
+                repository.observeTransactionChangeVersion().map { version ->
+                    TransactionRequest(filters, version)
                 }
             }
+        }
 
     val transactions: Flow<PagingData<TransactionDay>> = pagingRequest
         .flatMapLatest { request ->

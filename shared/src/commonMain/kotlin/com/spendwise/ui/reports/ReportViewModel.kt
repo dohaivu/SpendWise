@@ -140,6 +140,11 @@ class ReportViewModel(
         if (activeScreens.isEmpty()) return false
         val newWindow = effectiveWindow()
         if (newWindow == requestedWindow.value) return false
+        applyWindowChange(newWindow)
+        return true
+    }
+
+    private fun applyWindowChange(newWindow: ExpenseWindow) {
         reportBuildJob?.cancel()
         matchingTagExpenseIds = null
         _uiState.update {
@@ -149,7 +154,6 @@ class ReportViewModel(
             )
         }
         requestedWindow.value = newWindow
-        return true
     }
 
     private suspend fun collectReportSnapshots() {
@@ -301,15 +305,7 @@ class ReportViewModel(
         if (activeScreens.isEmpty()) return
         val newWindow = effectiveWindow()
         if (newWindow != requestedWindow.value) {
-            reportBuildJob?.cancel()
-            matchingTagExpenseIds = null
-            _uiState.update {
-                it.copy(
-                    report = ReportSummary(),
-                    isLoading = true
-                )
-            }
-            requestedWindow.value = newWindow
+            applyWindowChange(newWindow)
         } else {
             refreshReport()
         }

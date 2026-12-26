@@ -1,10 +1,7 @@
 package com.spendwise.domain.usecase
 
-import com.spendwise.data.ExpenseRepository
 import com.spendwise.domain.ActiveTagToken
 import com.spendwise.domain.TagParser
-import com.spendwise.domain.TagUsage
-import kotlinx.coroutines.flow.Flow
 
 class ParseTagsFromNoteUseCase {
     operator fun invoke(note: String): List<String> = TagParser.parse(note)
@@ -24,19 +21,5 @@ class GetTagAutocompleteSuggestionsUseCase {
             .take(limit)
             .toList()
     }
-}
-
-class GetTagUsageStatsUseCase(
-    private val repository: ExpenseRepository
-) {
-    operator fun invoke(): Flow<List<TagUsage>> =
-        repository.observeTagUsageStats()
-}
-
-class GetKnownTagsUseCase(
-    private val repository: ExpenseRepository
-) {
-    operator fun invoke(): Flow<List<String>> =
-        repository.observeTagNames()
 }
 

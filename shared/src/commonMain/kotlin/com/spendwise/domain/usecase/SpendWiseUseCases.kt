@@ -11,8 +11,6 @@ data class SpendWiseUseCases(
     val getTransactionsByFilters: GetTransactionsByFiltersUseCase,
     val parseTagsFromNote: ParseTagsFromNoteUseCase,
     val getTagAutocompleteSuggestions: GetTagAutocompleteSuggestionsUseCase,
-    val getTagUsageStats: GetTagUsageStatsUseCase,
-    val getKnownTags: GetKnownTagsUseCase,
     val getDailyExpenseTotals: GetDailyExpenseTotalsUseCase,
     val getCategoryPieReport: GetCategoryPieReportUseCase,
     val getYearlyCategoryReport: GetYearlyCategoryReportUseCase,

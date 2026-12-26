@@ -194,9 +194,6 @@ interface SpendWiseDao {
     @Query("DELETE FROM tags WHERE normalizedName = :tagName")
     suspend fun deleteTagEntity(tagName: String)
 
-    @Query("SELECT * FROM tags ORDER BY lastUsedAtMillis DESC")
-    fun observeTags(): Flow<List<TagEntity>>
-
     /** Lightweight tag names ordered by recent use; no expense joins or aggregation. */
     @Query("SELECT displayName FROM tags ORDER BY lastUsedAtMillis DESC, displayName")
     fun observeTagNames(): Flow<List<String>>
