@@ -16,15 +16,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.paging.compose.collectAsLazyPagingItems
 import com.spendwise.domain.Expense
 import com.spendwise.ui.AllTransactionsUiState
+import com.spendwise.ui.components.PagedTransactionsByDateList
 import com.spendwise.ui.components.TinyTopAppBar
 import com.spendwise.ui.components.TransactionFiltersPanel
-import com.spendwise.ui.components.TransactionsByDateList
 import org.jetbrains.compose.resources.stringResource
 import spendwise.shared.generated.resources.Res
 import spendwise.shared.generated.resources.all_transactions
@@ -43,6 +45,12 @@ internal fun AllTransactions(
         state.categories.associateBy { it.id }
     }
     val transactionListState = rememberLazyListState()
+    val transactionItems = viewModel.transactions.collectAsLazyPagingItems()
+
+    DisposableEffect(viewModel) {
+        viewModel.setActive(true)
+        onDispose { viewModel.setActive(false) }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -84,12 +92,12 @@ internal fun AllTransactions(
             )
             Spacer(modifier = Modifier.height(8.dp))
             TotalRow(
-                total = state.transactionData.filteredMonthTotal,
-                transactionCount = state.transactionData.monthTransactionCount,
+                total = state.filteredTotalBaseAmountCents,
+                transactionCount = state.filteredTransactionCount,
                 currencyFormat = state.baseCurrency
             )
-            TransactionsByDateList(
-                transactionItems = state.transactionData.transactionItems,
+            PagedTransactionsByDateList(
+                transactionItems = transactionItems,
                 categoryById = categoryById,
                 currencyFormat = state.baseCurrency,
                 onExpenseClick = onExpenseClick,

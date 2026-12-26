@@ -35,6 +35,17 @@ data class TagUsage(
     val lastUsedAtMillis: Long
 )
 
+data class TransactionDay(
+    val date: LocalDate,
+    val totalBaseAmountCents: Long,
+    val expenses: List<Expense>
+)
+
+data class TransactionTotals(
+    val expenseCount: Int = 0,
+    val totalBaseAmountCents: Long = 0L
+)
+
 data class DailyExpenseTotal(
     val date: LocalDate,
     val totalBaseAmountCents: Long,

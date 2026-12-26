@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,8 +24,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.itemKey
 import com.spendwise.domain.Category
 import com.spendwise.domain.Expense
+import com.spendwise.domain.TransactionDay
 import com.spendwise.ui.DateTransactionListItem
 import com.spendwise.ui.calendar.dailyTotalColor
 import com.spendwise.ui.localizedCompactDateWithDayName
@@ -72,6 +77,70 @@ internal fun TransactionsByDateList(
                 currencyFormat = currencyFormat,
                 onExpenseClick = onExpenseClick
             )
+        }
+    }
+}
+
+@Composable
+internal fun PagedTransactionsByDateList(
+    transactionItems: LazyPagingItems<TransactionDay>,
+    categoryById: Map<Long, Category>,
+    currencyFormat: CurrencyDisplayFormat,
+    onExpenseClick: (Expense) -> Unit,
+    listState: LazyListState,
+    modifier: Modifier = Modifier
+) {
+    val loadState = transactionItems.loadState
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (transactionItems.itemCount == 0) {
+            item {
+                when (val refresh = loadState.refresh) {
+                    is LoadState.Loading -> LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().padding(24.dp)
+                    )
+                    is LoadState.Error -> Text(
+                        text = refresh.error.message ?: stringResource(Res.string.no_transactions),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    is LoadState.NotLoading -> Text(
+                        text = stringResource(Res.string.no_transactions),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+        items(
+            count = transactionItems.itemCount,
+            key = transactionItems.itemKey { item -> "date-${item.date}" }
+        ) { index ->
+            val day = transactionItems[index] ?: return@items
+            DateTransactionListSection(
+                item = DateTransactionListItem(
+                    date = day.date,
+                    total = day.totalBaseAmountCents,
+                    expenses = day.expenses
+                ),
+                categoryById = categoryById,
+                currencyFormat = currencyFormat,
+                onExpenseClick = onExpenseClick
+            )
+        }
+        if (loadState.append is LoadState.Loading) {
+            item {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
         }
     }
 }

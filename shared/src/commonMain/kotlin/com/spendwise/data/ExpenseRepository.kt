@@ -1,5 +1,6 @@
 package com.spendwise.data
 
+import androidx.paging.PagingSource
 import com.spendwise.domain.AddExpenseInput
 import com.spendwise.domain.Category
 import com.spendwise.domain.CategoryDraft
@@ -9,6 +10,10 @@ import com.spendwise.domain.SpendWiseBackup
 import com.spendwise.domain.SpendWiseSnapshot
 import com.spendwise.domain.TagParser
 import com.spendwise.domain.TagUsage
+import com.spendwise.domain.TransactionDay
+import com.spendwise.domain.TransactionFilters
+import com.spendwise.domain.TransactionTotals
+import com.spendwise.domain.removeAccents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -17,6 +22,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
+import kotlinx.datetime.TimeZone
 import kotlin.time.Clock
 
 /**
@@ -65,6 +71,15 @@ interface ExpenseRepository {
      */
     fun observeExpenseIdsForTags(tags: Set<String>, window: ExpenseWindow?): Flow<Set<Long>>
 
+    /** Creates a page source of date-grouped transactions for the given filters. */
+    fun transactionsPagingSource(filters: TransactionFilters): PagingSource<Int, TransactionDay>
+
+    /** Observes true count and base total for all expenses matching the filters. */
+    fun observeTransactionTotals(filters: TransactionFilters): Flow<TransactionTotals>
+
+    /** Emits whenever stored expenses change so paged views can refresh. */
+    fun observeTransactionChangeVersion(): Flow<String>
+
     /** Observes reminders without loading any expense rows. */
     fun observeReminders(): Flow<List<ExpenseReminder>>
 
@@ -98,7 +113,7 @@ class RoomExpenseRepository(
     private val dao: SpendWiseDao,
     private val settingsRepository: SettingsRepository,
     private val exchangeRateClient: FrankfurterExchangeRateClient,
-    scope: CoroutineScope
+    private val scope: CoroutineScope
 ) : ExpenseRepository {
 
     // Shared lightweight reference flows: one subscription per source for the whole app.
@@ -174,6 +189,56 @@ class RoomExpenseRepository(
 
     override fun observeReminders(): Flow<List<ExpenseReminder>> = reminders
 
+    override fun transactionsPagingSource(
+        filters: TransactionFilters
+    ): PagingSource<Int, TransactionDay> {
+        val query = filters.query.ifBlank { "" }.removeAccents().lowercase()
+        val tags = normalizeFilterTags(filters.selectedTags)
+        val tagArgs = tags.ifEmpty { listOf("") }
+        val hasTags = if (tags.isEmpty()) 0 else 1
+        return DayGroupedTransactionPagingSource(
+            loadExpenses = { offset, limit ->
+                dao.getFilteredExpensesPage(
+                    categoryId = filters.categoryId,
+                    minAmountCents = filters.minAmountCents,
+                    normalizedQuery = query,
+                    hasTags = hasTags,
+                    tags = tagArgs,
+                    limit = limit,
+                    offset = offset
+                ).map { it.toDomain(emptyList()) }
+            },
+            timeZone = TimeZone.currentSystemDefault()
+        )
+    }
+
+    override fun observeTransactionTotals(filters: TransactionFilters): Flow<TransactionTotals> {
+        val query = filters.query.ifBlank { "" }.removeAccents().lowercase()
+        val tags = normalizeFilterTags(filters.selectedTags)
+        val tagArgs = tags.ifEmpty { listOf("") }
+        val hasTags = if (tags.isEmpty()) 0 else 1
+        return dao.observeFilteredExpenseTotals(
+            categoryId = filters.categoryId,
+            minAmountCents = filters.minAmountCents,
+            normalizedQuery = query,
+            hasTags = hasTags,
+            tags = tagArgs
+        ).map { row ->
+            TransactionTotals(
+                expenseCount = row.expenseCount.toInt(),
+                totalBaseAmountCents = row.totalBaseAmountCents
+            )
+        }
+    }
+
+    private fun normalizeFilterTags(tags: Set<String>): List<String> =
+        tags.mapNotNullTo(mutableSetOf()) { tag ->
+            TagParser.normalize(tag).ifEmpty { null }
+        }.sorted()
+
+    override fun observeTransactionChangeVersion(): Flow<String> =
+        dao.observeExpenseChangeSignal()
+
     override fun observeExpenseCount(): Flow<Int> = dao.observeExpenseCount()
 
     override suspend fun getLatestExpenseUpdatedAtMillis(): Long? =
@@ -227,6 +292,7 @@ class RoomExpenseRepository(
             exchangeRate = input.exchangeRate,
             categoryId = input.categoryId,
             note = input.note,
+            normalizedNote = input.note.removeAccents().lowercase(),
             spentAtMillis = input.spentAtMillis,
             createdAtMillis = now,
             updatedAtMillis = now
@@ -372,6 +438,7 @@ class RoomExpenseRepository(
                 exchangeRate = it.exchangeRate,
                 categoryId = it.categoryId,
                 note = it.note,
+                normalizedNote = it.note.removeAccents().lowercase(),
                 spentAtMillis = it.spentAtMillis,
                 createdAtMillis = it.createdAtMillis,
                 updatedAtMillis = it.updatedAtMillis

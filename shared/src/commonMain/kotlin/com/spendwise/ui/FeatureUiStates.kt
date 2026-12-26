@@ -39,12 +39,12 @@ data class CalendarUiState(
 )
 
 data class AllTransactionsUiState(
-    val expenses: List<Expense> = emptyList(),
     val categories: List<Category> = emptyList(),
     val tags: List<String> = emptyList(),
     val baseCurrency: CurrencyDisplayFormat = CurrencyDisplayFormat.default(),
     val transactionFilters: TransactionFilters = TransactionFilters(),
-    val transactionData: CalendarData = CalendarData()
+    val filteredTransactionCount: Int = 0,
+    val filteredTotalBaseAmountCents: Long = 0L
 )
 
 data class CalendarData(

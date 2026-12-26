@@ -12,6 +12,7 @@ import androidx.room3.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
+import com.spendwise.domain.removeAccents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 
@@ -51,6 +52,7 @@ data class ExpenseEntity(
     val exchangeRate: Double,
     val categoryId: Long,
     val note: String,
+    val normalizedNote: String,
     val spentAtMillis: Long,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
@@ -118,7 +120,7 @@ data class ExchangeRateEntity(
         ExpenseReminderEntity::class,
         ExchangeRateEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 @ConstructedBy(SpendWiseDatabaseConstructor::class)
@@ -140,6 +142,7 @@ fun buildSpendWiseDatabase(
         .addMigrations(MIGRATION_4_5)
         .addMigrations(MIGRATION_5_6)
         .addMigrations(MIGRATION_6_7)
+        .addMigrations(MIGRATION_7_8)
         .fallbackToDestructiveMigration(false)
         .fallbackToDestructiveMigrationOnDowngrade(false)
         .setQueryCoroutineContext(Dispatchers.IO)
@@ -185,5 +188,32 @@ private val MIGRATION_5_6 = object : Migration(5, 6) {
 private val MIGRATION_6_7 = object : Migration(6, 7) {
     override suspend fun migrate(connection: SQLiteConnection) {
         connection.execSQL("DROP TABLE IF EXISTS currency_settings")
+    }
+}
+
+private val MIGRATION_7_8 = object : Migration(7, 8) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE expenses ADD COLUMN normalizedNote TEXT NOT NULL DEFAULT ''")
+        val updates = ArrayList<Pair<Long, String>>()
+        val select = connection.prepare("SELECT id, note FROM expenses")
+        try {
+            while (select.step()) {
+                updates += select.getLong(0) to select.getText(1).removeAccents().lowercase()
+            }
+        } finally {
+            select.close()
+        }
+        val update = connection.prepare("UPDATE expenses SET normalizedNote = ? WHERE id = ?")
+        try {
+            for ((id, normalizedNote) in updates) {
+                update.bindText(1, normalizedNote)
+                update.bindLong(2, id)
+                update.step()
+                update.reset()
+                update.clearBindings()
+            }
+        } finally {
+            update.close()
+        }
     }
 }
