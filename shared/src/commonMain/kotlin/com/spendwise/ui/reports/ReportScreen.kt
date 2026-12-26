@@ -3,6 +3,8 @@ package com.spendwise.ui.reports
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
@@ -11,10 +13,12 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +45,11 @@ internal fun ReportScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedReport by rememberSaveable { mutableStateOf(ReportPeriod.Month) }
+
+    DisposableEffect(reportViewModel) {
+        reportViewModel.setActive(true)
+        onDispose { reportViewModel.setActive(false) }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -92,6 +101,9 @@ internal fun ReportScreen(
                 .fillMaxSize()
                 .padding(top = padding.calculateTopPadding())
         ) {
+            if (state.isLoading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+            }
             ReportPeriodSwitcher(
                 selectedPeriod = selectedReport,
                 onPeriodSelected = { selectedReport = it },

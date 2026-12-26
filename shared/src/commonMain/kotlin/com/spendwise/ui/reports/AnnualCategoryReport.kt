@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.spendwise.ui.ReportUiState
@@ -23,7 +24,7 @@ internal fun AnnualCategoryReport(
 ) {
     val year = state.selectedMonth.year
     val rows = state.report.annualCategoryRows
-    val total = rows.sumOf { it.totalBaseAmountCents }
+    val total = remember(rows) { rows.sumOf { it.totalBaseAmountCents } }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),

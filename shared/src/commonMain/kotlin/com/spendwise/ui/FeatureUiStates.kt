@@ -68,7 +68,8 @@ data class ReportUiState(
     val selectedMonth: kotlinx.datetime.LocalDate = today().firstDayOfMonth(),
     val selectedReportCategoryId: Long? = null,
     val transactionFilters: TransactionFilters = TransactionFilters(),
-    val report: ReportSummary = ReportSummary()
+    val report: ReportSummary = ReportSummary(),
+    val isLoading: Boolean = false
 )
 
 data class SettingsUiState(
