@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.spendwise.data.ExpenseRepository
 import com.spendwise.data.ExpenseWindow
 import com.spendwise.domain.ExpenseEntry
+import com.spendwise.domain.SpendWiseSnapshot
 import com.spendwise.domain.TagParser
 import com.spendwise.domain.TransactionFilters
 import com.spendwise.domain.prepareExpenseEntries
@@ -36,7 +37,7 @@ import kotlinx.datetime.plus
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CalendarViewModel(
-    repository: ExpenseRepository
+    private val repository: ExpenseRepository
 ) : ViewModel() {
     private val timeZone: TimeZone = TimeZone.currentSystemDefault()
 
@@ -50,36 +51,79 @@ class CalendarViewModel(
     private var entries: List<ExpenseEntry> = emptyList()
 
     private var queryRefreshJob: Job? = null
+    private var collectionJob: Job? = null
+    private var hasLoaded = false
 
-    init {
-        viewModelScope.launch {
-            requestedWindow
-                .flatMapLatest { window -> repository.observeSnapshot(window).map { window to it } }
-                .collect { (window, snapshot) ->
-                    val prepared = withContext(Dispatchers.Default) {
-                        prepareExpenseEntries(snapshot.expenses, timeZone)
-                    }
-                    // A newer period superseded this one while the data was being prepared.
-                    if (requestedWindow.value != window) return@collect
-                    queryRefreshJob?.cancel()
-                    entries = prepared
-                    val baseCurrency = currencyDisplayFormat(snapshot.settings.baseCurrencyCode)
-                    _uiState.update { state ->
-                        state.copy(
-                            categories = snapshot.categories,
-                            tagUsage = snapshot.tagUsage,
-                            baseCurrency = baseCurrency,
-                            calendarData = CalendarDataBuilder.build(
-                                entries = prepared,
-                                period = state.selectedPeriod,
-                                month = state.selectedMonth,
-                                filters = state.transactionFilters
-                            )
-                        )
-                    }
-                }
+    /** Recently visited windows so navigating back and forth is instant. */
+    private val entryCache = CalendarWindowCache()
+
+    /**
+     * Starts/stops database observation based on screen visibility. The view model is
+     * activity-scoped, so without this it would keep querying and rebuilding after leaving
+     * the Calendar tab.
+     */
+    fun setActive(active: Boolean) {
+        if (active) {
+            if (!hasLoaded) {
+                _uiState.update { it.copy(isLoading = true) }
+            }
+            if (collectionJob == null) {
+                collectionJob = viewModelScope.launch { collectWindowSnapshots() }
+            }
+        } else {
+            collectionJob?.cancel()
+            collectionJob = null
+            entryCache.clear()
+            _uiState.update { it.copy(isLoading = false) }
         }
     }
+
+    private suspend fun collectWindowSnapshots() {
+        requestedWindow
+            .flatMapLatest { window ->
+                var isFirstEmission = true
+                repository.observeSnapshot(window).map { snapshot ->
+                    val first = isFirstEmission
+                    isFirstEmission = false
+                    WindowEmission(window, snapshot, first)
+                }
+            }
+            .collect { emission ->
+                val window = emission.window
+                val snapshot = emission.snapshot
+                val prepared = withContext(Dispatchers.Default) {
+                    prepareExpenseEntries(snapshot.expenses, timeZone)
+                }
+                // A newer period superseded this one while the data was being prepared.
+                if (requestedWindow.value != window) return@collect
+                queryRefreshJob?.cancel()
+                hasLoaded = true
+                entries = prepared
+                // A fresh database emission means other cached windows may be stale too.
+                entryCache.put(window, prepared, clearOthers = !emission.isFirstEmission)
+                val baseCurrency = currencyDisplayFormat(snapshot.settings.baseCurrencyCode)
+                _uiState.update { state ->
+                    state.copy(
+                        categories = snapshot.categories,
+                        tagUsage = snapshot.tagUsage,
+                        baseCurrency = baseCurrency,
+                        calendarData = CalendarDataBuilder.build(
+                            entries = prepared,
+                            period = state.selectedPeriod,
+                            month = state.selectedMonth,
+                            filters = state.transactionFilters
+                        ),
+                        isLoading = false
+                    )
+                }
+            }
+    }
+
+    private data class WindowEmission(
+        val window: ExpenseWindow,
+        val snapshot: SpendWiseSnapshot,
+        val isFirstEmission: Boolean
+    )
 
     fun selectMonth(month: LocalDate) = changePeriod(selectedMonth = month.firstDayOfMonth())
 
@@ -132,15 +176,36 @@ class CalendarViewModel(
         selectedPeriod: ReportPeriod = _uiState.value.selectedPeriod
     ) {
         queryRefreshJob?.cancel()
-        val state = _uiState.updateAndGet { current ->
+        val newWindow = windowFor(selectedPeriod, selectedMonth)
+        val windowChanged = newWindow != requestedWindow.value
+        val cachedEntries = if (windowChanged) entryCache[newWindow] else null
+
+        if (windowChanged) {
+            entries = cachedEntries ?: emptyList()
+        }
+        _uiState.update { current ->
             val next = current.copy(
                 selectedMonth = selectedMonth,
                 selectedDate = selectedDate,
                 selectedPeriod = selectedPeriod
             )
-            next.copy(calendarData = buildFrom(next))
+            when {
+                !windowChanged -> next
+                cachedEntries != null -> next.copy(
+                    calendarData = CalendarDataBuilder.build(
+                        entries = cachedEntries,
+                        period = selectedPeriod,
+                        month = selectedMonth,
+                        filters = current.transactionFilters
+                    ),
+                    isLoading = false
+                )
+                else -> next.copy(calendarData = CalendarData(), isLoading = true)
+            }
         }
-        requestedWindow.value = windowFor(state)
+        if (windowChanged) {
+            requestedWindow.value = newWindow
+        }
     }
 
     private fun updateFilters(

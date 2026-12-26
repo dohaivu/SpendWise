@@ -105,6 +105,12 @@ class RoomExpenseRepository(
         refsFlow = dao.observeExpenseTags()
     ).shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
 
+    // Tag usage aggregates the whole history; share it so month/window switches reuse the result
+    // instead of re-scanning every expense for each new window subscription.
+    private val tagUsage: Flow<List<TagUsage>> = observeTagUsageRows()
+        .map { rows -> rows.map { it.toDomain() } }
+        .shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
+
     override fun observeSnapshot(): Flow<SpendWiseSnapshot> = snapshot
 
     override fun observeSnapshot(window: ExpenseWindow): Flow<SpendWiseSnapshot> =
@@ -116,12 +122,12 @@ class RoomExpenseRepository(
     override fun observeEditorSnapshot(): Flow<ExpenseEditorSnapshot> =
         combine(
             dao.observeCategories(),
-            observeTagUsage(),
+            tagUsage,
             settingsRepository.settings
-        ) { categoryEntities, tagUsageRows, settings ->
+        ) { categoryEntities, tagUsage, settings ->
             ExpenseEditorSnapshot(
                 categories = categoryEntities.map { it.toDomain() },
-                tagUsage = tagUsageRows.map { it.toDomain() },
+                tagUsage = tagUsage,
                 baseCurrencyCode = settings.baseCurrencyCode
             )
         }
@@ -145,16 +151,16 @@ class RoomExpenseRepository(
             dao.observeCategories(),
             expensesFlow,
             refsFlow,
-            observeTagUsage(),
+            tagUsage,
             settingsRepository.settings
-        ) { categoryEntities, expenseEntities, refs, tagUsageRows, settings ->
+        ) { categoryEntities, expenseEntities, refs, tagUsage, settings ->
             val tagsByExpense = refs.groupBy({ it.expenseId }, { it.tagName })
             SpendWiseSnapshot(
                 categories = categoryEntities.map { it.toDomain() },
                 expenses = expenseEntities.map { entity ->
                     entity.toDomain(tagsByExpense[entity.id]?.sorted().orEmpty())
                 },
-                tagUsage = tagUsageRows.map { it.toDomain() },
+                tagUsage = tagUsage,
                 settings = settings
             )
         }
@@ -163,7 +169,7 @@ class RoomExpenseRepository(
         }
     }
 
-    private fun observeTagUsage(): Flow<List<TagUsageRow>> = flow {
+    private fun observeTagUsageRows(): Flow<List<TagUsageRow>> = flow {
         val currentMonth = Clock.System.now()
             .toLocalDateTime(timeZone)
             .date

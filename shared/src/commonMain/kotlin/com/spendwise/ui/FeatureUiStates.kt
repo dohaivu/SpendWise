@@ -36,7 +36,8 @@ data class CalendarUiState(
     val selectedMonth: kotlinx.datetime.LocalDate = today().firstDayOfMonth(),
     val selectedDate: kotlinx.datetime.LocalDate = today(),
     val transactionFilters: TransactionFilters = TransactionFilters(),
-    val calendarData: CalendarData = CalendarData()
+    val calendarData: CalendarData = CalendarData(),
+    val isLoading: Boolean = false
 )
 
 data class AllTransactionsUiState(
