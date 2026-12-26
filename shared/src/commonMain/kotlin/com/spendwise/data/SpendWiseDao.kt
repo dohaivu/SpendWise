@@ -149,17 +149,28 @@ interface SpendWiseDao {
     @Query("SELECT displayName FROM tags ORDER BY lastUsedAtMillis DESC, displayName")
     fun observeTagNames(): Flow<List<String>>
 
-    @Query("SELECT * FROM expense_tags")
-    fun observeExpenseTags(): Flow<List<ExpenseTagEntity>>
+    @Query(
+        """
+        SELECT DISTINCT expense_tags.expenseId FROM expense_tags
+        INNER JOIN expenses ON expenses.id = expense_tags.expenseId
+        WHERE expense_tags.tagName IN (:tags)
+          AND expenses.spentAtMillis >= :startMillis
+          AND expenses.spentAtMillis < :endMillis
+        """
+    )
+    fun observeExpenseIdsForTagsInRange(
+        tags: List<String>,
+        startMillis: Long,
+        endMillis: Long
+    ): Flow<List<Long>>
 
     @Query(
         """
-        SELECT expense_tags.* FROM expense_tags
-        INNER JOIN expenses ON expenses.id = expense_tags.expenseId
-        WHERE expenses.spentAtMillis >= :startMillis AND expenses.spentAtMillis < :endMillis
+        SELECT DISTINCT expenseId FROM expense_tags
+        WHERE tagName IN (:tags)
         """
     )
-    fun observeExpenseTagsInRange(startMillis: Long, endMillis: Long): Flow<List<ExpenseTagEntity>>
+    fun observeExpenseIdsForTags(tags: List<String>): Flow<List<Long>>
 
     /**
      * Full tag statistics, only needed by the Settings tag usage screen. Screens that just need

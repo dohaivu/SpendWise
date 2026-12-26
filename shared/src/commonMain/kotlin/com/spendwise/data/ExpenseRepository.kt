@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlin.time.Clock
@@ -58,6 +59,12 @@ interface ExpenseRepository {
     /** Observes aggregated tag statistics; only subscribe while the tag usage screen is visible. */
     fun observeTagUsageStats(): Flow<List<TagUsage>>
 
+    /**
+     * Observes IDs of expenses matching any of [tags], scoped to [window] when provided.
+     * Subscribe only while a tag filter is active; returns an empty set for blank tags.
+     */
+    fun observeExpenseIdsForTags(tags: Set<String>, window: ExpenseWindow?): Flow<Set<Long>>
+
     /** Observes reminders without loading any expense rows. */
     fun observeReminders(): Flow<List<ExpenseReminder>>
 
@@ -97,8 +104,7 @@ class RoomExpenseRepository(
     // Multiple screens observe the full snapshot. Sharing the upstream keeps the expense mapping
     // from running once per collector.
     private val snapshot: Flow<SpendWiseSnapshot> = buildSnapshot(
-        expensesFlow = dao.observeExpenses(),
-        refsFlow = dao.observeExpenseTags()
+        expensesFlow = dao.observeExpenses()
     ).shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
 
     // Tag names only read the small tags table; sharing keeps one query for all filter UIs.
@@ -114,8 +120,7 @@ class RoomExpenseRepository(
 
     override fun observeSnapshot(window: ExpenseWindow): Flow<SpendWiseSnapshot> =
         buildSnapshot(
-            expensesFlow = dao.observeExpensesInRange(window.startMillis, window.endMillis),
-            refsFlow = dao.observeExpenseTagsInRange(window.startMillis, window.endMillis)
+            expensesFlow = dao.observeExpensesInRange(window.startMillis, window.endMillis)
         )
 
     override fun observeEditorSnapshot(): Flow<ExpenseEditorSnapshot> =
@@ -135,6 +140,26 @@ class RoomExpenseRepository(
 
     override fun observeTagUsageStats(): Flow<List<TagUsage>> = tagUsageStats
 
+    override fun observeExpenseIdsForTags(
+        tags: Set<String>,
+        window: ExpenseWindow?
+    ): Flow<Set<Long>> {
+        val normalizedTags = tags
+            .mapNotNullTo(mutableSetOf()) { tag -> TagParser.normalize(tag).ifEmpty { null } }
+            .sorted()
+        if (normalizedTags.isEmpty()) return flowOf(emptySet())
+        val idsFlow = if (window == null) {
+            dao.observeExpenseIdsForTags(normalizedTags)
+        } else {
+            dao.observeExpenseIdsForTagsInRange(
+                tags = normalizedTags,
+                startMillis = window.startMillis,
+                endMillis = window.endMillis
+            )
+        }
+        return idsFlow.map { ids -> ids.toSet() }
+    }
+
     override fun observeReminders(): Flow<List<ExpenseReminder>> =
         dao.observeExpenseReminders().map { entities -> entities.map { it.toDomain() } }
 
@@ -147,22 +172,17 @@ class RoomExpenseRepository(
         dao.getAllExpensesOnce().map { it.toDomain(emptyList()) }
 
     private fun buildSnapshot(
-        expensesFlow: Flow<List<ExpenseEntity>>,
-        refsFlow: Flow<List<ExpenseTagEntity>>
+        expensesFlow: Flow<List<ExpenseEntity>>
     ): Flow<SpendWiseSnapshot> {
         val withoutReminders = combine(
             dao.observeCategories(),
             expensesFlow,
-            refsFlow,
             tagNames,
             settingsRepository.settings
-        ) { categoryEntities, expenseEntities, refs, tags, settings ->
-            val tagsByExpense = refs.groupBy({ it.expenseId }, { it.tagName })
+        ) { categoryEntities, expenseEntities, tags, settings ->
             SpendWiseSnapshot(
                 categories = categoryEntities.map { it.toDomain() },
-                expenses = expenseEntities.map { entity ->
-                    entity.toDomain(tagsByExpense[entity.id]?.sorted().orEmpty())
-                },
+                expenses = expenseEntities.map { it.toDomain(emptyList()) },
                 tags = tags,
                 settings = settings
             )

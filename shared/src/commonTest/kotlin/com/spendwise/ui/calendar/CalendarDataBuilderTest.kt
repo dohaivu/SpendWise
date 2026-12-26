@@ -87,7 +87,12 @@ class CalendarDataBuilderTest {
         val byCategory = build(month = LocalDate(2026, 3, 1), expenses = expenses, filters = TransactionFilters(categoryId = 1))
         assertEquals(listOf(3L, 1L), byCategory.transactionItems.single().expenses.map { it.id })
 
-        val byTag = build(month = LocalDate(2026, 3, 1), expenses = expenses, filters = TransactionFilters(selectedTags = setOf("work")))
+        val byTag = build(
+            month = LocalDate(2026, 3, 1),
+            expenses = expenses,
+            filters = TransactionFilters(selectedTags = setOf("work")),
+            matchingTagExpenseIds = setOf(1L, 2L)
+        )
         assertEquals(listOf(2L, 1L), byTag.transactionItems.single().expenses.map { it.id })
     }
 
@@ -120,7 +125,6 @@ class CalendarDataBuilderTest {
 
         assertEquals(LocalDate(2026, 3, 11), entries.single().date)
         assertEquals("ca phe #work", entries.single().searchText)
-        assertEquals(listOf("work"), entries.single().normalizedTags)
     }
 
     @Test
@@ -139,12 +143,14 @@ class CalendarDataBuilderTest {
         expenses: List<Expense>,
         period: ReportPeriod = ReportPeriod.Month,
         filters: TransactionFilters = TransactionFilters(),
+        matchingTagExpenseIds: Set<Long>? = null,
         timeZone: TimeZone = TimeZone.UTC
     ): CalendarData = CalendarDataBuilder.build(
         entries = prepareExpenseEntries(expenses, timeZone),
         period = period,
         month = month,
-        filters = filters
+        filters = filters,
+        matchingTagExpenseIds = matchingTagExpenseIds
     )
 
     private fun expense(

@@ -80,7 +80,6 @@ class CalendarWindowCacheTest {
             updatedAtMillis = 0L
         ),
         date = LocalDate(2026, 1, 1),
-        searchText = "",
-        normalizedTags = emptyList()
+        searchText = ""
     )
 }

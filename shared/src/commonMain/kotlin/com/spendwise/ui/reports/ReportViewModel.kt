@@ -9,6 +9,7 @@ import com.spendwise.domain.ExpenseEntry
 import com.spendwise.domain.ExpenseMatcher
 import com.spendwise.domain.ReportAggregator
 import com.spendwise.domain.ReportSummary
+import com.spendwise.domain.SpendWiseSnapshot
 import com.spendwise.domain.TagParser
 import com.spendwise.domain.TransactionFilters
 import com.spendwise.domain.prepareExpenseEntries
@@ -24,8 +25,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
@@ -51,24 +53,46 @@ class ReportViewModel(
      * category detail chart needs up to twelve trailing months.
      */
     private val requestedWindow = MutableStateFlow(windowFor(_uiState.value))
+    private val selectedTagsFlow = MutableStateFlow(_uiState.value.transactionFilters.selectedTags)
 
     /** Expenses for [requestedWindow], prepared once per emission. */
     private var entries: List<ExpenseEntry> = emptyList()
+    private var matchingTagExpenseIds: Set<Long>? = null
+    private var lastSnapshot: SpendWiseSnapshot? = null
 
     private var queryRefreshJob: Job? = null
 
     init {
         viewModelScope.launch {
             requestedWindow
-                .flatMapLatest { window -> repository.observeSnapshot(window).map { window to it } }
-                .collect { (window, snapshot) ->
-                    val prepared = withContext(Dispatchers.Default) {
-                        prepareExpenseEntries(snapshot.expenses, timeZone)
+                .flatMapLatest { window ->
+                    val snapshots = repository.observeSnapshot(window)
+                    val matchingIds = selectedTagsFlow.flatMapLatest { tags ->
+                        if (tags.isEmpty()) {
+                            flowOf<Set<Long>?>(null)
+                        } else {
+                            repository.observeExpenseIdsForTags(tags, window)
+                        }
                     }
-                    // A newer year superseded this one while the data was being prepared.
+                    combine(snapshots, matchingIds) { snapshot, ids ->
+                        ReportEmission(window, snapshot, ids)
+                    }
+                }
+                .collect { emission ->
+                    val window = emission.window
                     if (requestedWindow.value != window) return@collect
+                    val snapshot = emission.snapshot
+                    if (snapshot !== lastSnapshot) {
+                        val prepared = withContext(Dispatchers.Default) {
+                            prepareExpenseEntries(snapshot.expenses, timeZone)
+                        }
+                        // A newer year superseded this one while the data was being prepared.
+                        if (requestedWindow.value != window) return@collect
+                        entries = prepared
+                        lastSnapshot = snapshot
+                    }
                     queryRefreshJob?.cancel()
-                    entries = prepared
+                    matchingTagExpenseIds = emission.matchingTagExpenseIds
                     val baseCurrency = currencyDisplayFormat(snapshot.settings.baseCurrencyCode)
                     _uiState.update { state ->
                         val next = state.copy(
@@ -76,11 +100,17 @@ class ReportViewModel(
                             tags = snapshot.tags,
                             baseCurrency = baseCurrency
                         )
-                        next.copy(report = summarize(next, prepared))
+                        next.copy(report = summarize(next, entries))
                     }
                 }
         }
     }
+
+    private data class ReportEmission(
+        val window: ExpenseWindow,
+        val snapshot: SpendWiseSnapshot,
+        val matchingTagExpenseIds: Set<Long>?
+    )
 
     fun previousMonth() = changePeriod(_uiState.value.selectedMonth.minus(1, DateTimeUnit.MONTH))
 
@@ -96,14 +126,15 @@ class ReportViewModel(
 
     fun toggleTagFilter(tag: String) {
         val normalized = TagParser.normalize(tag)
-        updateFilters { filters ->
-            val next = if (normalized in filters.selectedTags) {
-                filters.selectedTags - normalized
-            } else {
-                filters.selectedTags + normalized
-            }
-            filters.copy(selectedTags = next)
+        val currentTags = _uiState.value.transactionFilters.selectedTags
+        val nextTags = if (normalized in currentTags) {
+            currentTags - normalized
+        } else {
+            currentTags + normalized
         }
+        matchingTagExpenseIds = null
+        selectedTagsFlow.value = nextTags
+        updateFilters { it.copy(selectedTags = nextTags) }
     }
 
     fun updateTransactionQuery(value: String) {
@@ -131,7 +162,10 @@ class ReportViewModel(
      * memoize this against [ReportUiState.report] and the selected month.
      */
     fun getCategoryTransactions(categoryId: Long, month: LocalDate): List<DateTransactionListItem> {
-        val matcher = ExpenseMatcher.of(_uiState.value.transactionFilters.copy(categoryId = null))
+        val matcher = ExpenseMatcher.of(
+            _uiState.value.transactionFilters.copy(categoryId = null),
+            matchingTagExpenseIds
+        )
         val items = ArrayList<DateTransactionListItem>()
 
         var bucketDate: LocalDate? = null
@@ -164,6 +198,7 @@ class ReportViewModel(
 
     private fun changePeriod(selectedMonth: LocalDate) {
         queryRefreshJob?.cancel()
+        matchingTagExpenseIds = null
         val state = _uiState.updateAndGet { current ->
             val next = current.copy(selectedMonth = selectedMonth)
             next.copy(report = summarize(next, entries))
@@ -187,11 +222,13 @@ class ReportViewModel(
             delay(QUERY_DEBOUNCE_MILLIS)
             val state = _uiState.value
             val snapshotEntries = entries
+            val snapshotTagIds = matchingTagExpenseIds
             val report = withContext(Dispatchers.Default) {
-                summarize(state, snapshotEntries)
+                summarize(state, snapshotEntries, snapshotTagIds)
             }
             _uiState.update { current ->
                 val isStillCurrent = entries === snapshotEntries &&
+                    matchingTagExpenseIds == snapshotTagIds &&
                     current.transactionFilters == state.transactionFilters &&
                     current.selectedMonth == state.selectedMonth
                 if (isStillCurrent) current.copy(report = report) else current
@@ -199,12 +236,17 @@ class ReportViewModel(
         }
     }
 
-    private fun summarize(state: ReportUiState, entries: List<ExpenseEntry>): ReportSummary =
+    private fun summarize(
+        state: ReportUiState,
+        entries: List<ExpenseEntry>,
+        matchingTagIds: Set<Long>? = matchingTagExpenseIds
+    ): ReportSummary =
         ReportAggregator.summarize(
             entries = entries,
             categories = state.categories,
             selectedMonth = state.selectedMonth,
-            filters = state.transactionFilters
+            filters = state.transactionFilters,
+            matchingTagExpenseIds = matchingTagIds
         )
 
     private fun windowFor(state: ReportUiState): ExpenseWindow {
