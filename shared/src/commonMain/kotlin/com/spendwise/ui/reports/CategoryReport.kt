@@ -92,8 +92,8 @@ internal fun CategoryReport(
     val categoryPeriodAverage = remember(monthTotals) { activeCategoryMonthlyAverage(monthTotals) }
 
     DisposableEffect(reportViewModel) {
-        reportViewModel.setActive(true)
-        onDispose { reportViewModel.setActive(false) }
+        reportViewModel.setActive(ReportRouteKind.CategoryDetail, true)
+        onDispose { reportViewModel.setActive(ReportRouteKind.CategoryDetail, false) }
     }
 
     Scaffold(

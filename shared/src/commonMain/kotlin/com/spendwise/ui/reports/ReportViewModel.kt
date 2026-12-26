@@ -16,6 +16,7 @@ import com.spendwise.domain.monthKey
 import com.spendwise.domain.prepareExpenseEntries
 import com.spendwise.ui.DateTransactionListItem
 import com.spendwise.ui.ReportUiState
+import com.spendwise.ui.components.ReportPeriod
 import com.spendwise.ui.components.currencyDisplayFormat
 import com.spendwise.ui.firstDayOfMonth
 import com.spendwise.ui.today
@@ -39,6 +40,12 @@ import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.minus
 import kotlinx.datetime.plus
 
+enum class ReportRouteKind {
+    Overview,
+    AnnualReport,
+    CategoryDetail
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReportViewModel(
     private val repository: ExpenseRepository
@@ -49,10 +56,12 @@ class ReportViewModel(
     val uiState: StateFlow<ReportUiState> = _uiState.asStateFlow()
 
     /**
-     * The selected year plus the previous year: the annual report needs the current year and the
-     * category detail chart needs up to twelve trailing months.
+     * The window currently being observed. It follows what the visible report screen needs:
+     * only the selected month for the monthly overview, the selected year for annual views, or
+     * the trailing 12 months for category detail.
      */
-    private val requestedWindow = MutableStateFlow(windowFor(_uiState.value.selectedMonth))
+    private val requestedWindow =
+        MutableStateFlow(monthWindowFor(_uiState.value.selectedMonth))
     private val selectedTagsFlow = MutableStateFlow(_uiState.value.transactionFilters.selectedTags)
 
     /** Expenses for [requestedWindow], prepared once per emission. */
@@ -66,19 +75,20 @@ class ReportViewModel(
     private var reportBuildJob: Job? = null
     private var collectionJob: Job? = null
     private var stopJob: Job? = null
-    private var activeCount = 0
     private var hasLoaded = false
+    private val activeScreens = mutableMapOf<ReportRouteKind, Int>()
 
     /**
-     * Keeps expensive reporting queries active only while a report screen is visible.
-     * Counts overlapping report routes and delays stopping so navigating between Report,
-     * Annual Report and Category Report does not trigger a reload.
+     * Keeps reporting queries active only while a report screen is visible. Overlapping report
+     * routes are counted so navigating between Report, Annual Report and Category Report does
+     * not restart collection or reload data unnecessarily.
      */
-    fun setActive(active: Boolean) {
+    fun setActive(kind: ReportRouteKind, active: Boolean) {
         if (active) {
-            activeCount++
+            activeScreens[kind] = (activeScreens[kind] ?: 0) + 1
             stopJob?.cancel()
             stopJob = null
+            refreshWindow()
             if (collectionJob == null) {
                 if (!hasLoaded) {
                     _uiState.update { it.copy(isLoading = true) }
@@ -86,12 +96,19 @@ class ReportViewModel(
                 collectionJob = viewModelScope.launch { collectReportSnapshots() }
             }
         } else {
-            activeCount = (activeCount - 1).coerceAtLeast(0)
-            if (activeCount == 0) {
+            val nextCount = (activeScreens[kind] ?: 0) - 1
+            if (nextCount > 0) {
+                activeScreens[kind] = nextCount
+            } else {
+                activeScreens.remove(kind)
+            }
+            if (activeScreens.isNotEmpty()) {
+                refreshWindow()
+            } else {
                 stopJob?.cancel()
                 stopJob = viewModelScope.launch {
                     delay(STOP_TIMEOUT_MILLIS)
-                    if (activeCount == 0) stopCollection()
+                    if (activeScreens.isEmpty()) stopCollection()
                 }
             }
         }
@@ -105,6 +122,34 @@ class ReportViewModel(
         lastSnapshot = null
         matchingTagExpenseIds = null
         _uiState.update { it.copy(isLoading = false) }
+    }
+
+    private fun effectiveWindow(): ExpenseWindow {
+        val state = _uiState.value
+        return when {
+            activeScreens.containsKey(ReportRouteKind.CategoryDetail) ->
+                categoryDetailWindowFor(state.selectedMonth)
+            activeScreens.containsKey(ReportRouteKind.AnnualReport) ||
+                state.overviewPeriod == ReportPeriod.Annual ->
+                yearWindowFor(state.selectedMonth)
+            else -> monthWindowFor(state.selectedMonth)
+        }
+    }
+
+    private fun refreshWindow(): Boolean {
+        if (activeScreens.isEmpty()) return false
+        val newWindow = effectiveWindow()
+        if (newWindow == requestedWindow.value) return false
+        reportBuildJob?.cancel()
+        matchingTagExpenseIds = null
+        _uiState.update {
+            it.copy(
+                report = ReportSummary(),
+                isLoading = true
+            )
+        }
+        requestedWindow.value = newWindow
+        return true
     }
 
     private suspend fun collectReportSnapshots() {
@@ -126,13 +171,12 @@ class ReportViewModel(
                 val window = emission.window
                 if (requestedWindow.value != window) return@collect
                 val snapshot = emission.snapshot
-                val snapshotChanged = snapshot !== lastSnapshot
-                if (snapshotChanged) {
+                if (snapshot !== lastSnapshot) {
                     val (prepared, byMonth) = withContext(Dispatchers.Default) {
                         val preparedEntries = prepareExpenseEntries(snapshot.expenses, timeZone)
                         preparedEntries to groupEntriesByMonth(preparedEntries)
                     }
-                    // A newer year superseded this one while the data was being prepared.
+                    // A newer window superseded this one while the data was being prepared.
                     if (requestedWindow.value != window) return@collect
                     entries = prepared
                     entriesByMonth = byMonth
@@ -169,6 +213,15 @@ class ReportViewModel(
     fun resetToCurrentPeriod() = changePeriod(today().firstDayOfMonth())
 
     fun selectMonth(month: LocalDate) = changePeriod(month.firstDayOfMonth())
+
+    fun selectOverviewPeriod(period: ReportPeriod) {
+        if (_uiState.value.overviewPeriod == period) return
+        _uiState.update { it.copy(overviewPeriod = period) }
+        val windowChanged = refreshWindow()
+        if (activeScreens.isNotEmpty() && !windowChanged) {
+            refreshReport()
+        }
+    }
 
     fun toggleTagFilter(tag: String) {
         val normalized = TagParser.normalize(tag)
@@ -243,21 +296,21 @@ class ReportViewModel(
     }
 
     private fun changePeriod(selectedMonth: LocalDate) {
-        val newWindow = windowFor(selectedMonth)
-        val windowChanged = newWindow != requestedWindow.value
-        if (windowChanged) {
+        val normalized = selectedMonth.firstDayOfMonth()
+        _uiState.update { it.copy(selectedMonth = normalized) }
+        if (activeScreens.isEmpty()) return
+        val newWindow = effectiveWindow()
+        if (newWindow != requestedWindow.value) {
             reportBuildJob?.cancel()
             matchingTagExpenseIds = null
             _uiState.update {
                 it.copy(
-                    selectedMonth = selectedMonth,
                     report = ReportSummary(),
                     isLoading = true
                 )
             }
             requestedWindow.value = newWindow
         } else {
-            _uiState.update { it.copy(selectedMonth = selectedMonth) }
             refreshReport()
         }
     }
@@ -286,7 +339,8 @@ class ReportViewModel(
                 val isStillCurrent = entries === snapshotEntries &&
                     matchingTagExpenseIds == snapshotTagIds &&
                     current.transactionFilters == state.transactionFilters &&
-                    current.selectedMonth == state.selectedMonth
+                    current.selectedMonth == state.selectedMonth &&
+                    current.overviewPeriod == state.overviewPeriod
                 if (isStillCurrent) {
                     current.copy(report = report, isLoading = false)
                 } else {
@@ -309,15 +363,29 @@ class ReportViewModel(
             matchingTagExpenseIds = matchingTagIds
         )
 
-    private fun windowFor(month: LocalDate): ExpenseWindow {
+    private fun monthWindowFor(month: LocalDate): ExpenseWindow {
+        val anchor = month.firstDayOfMonth()
+        return windowBetween(anchor, anchor.plus(1, DateTimeUnit.MONTH))
+    }
+
+    private fun yearWindowFor(month: LocalDate): ExpenseWindow {
         val year = month.year
-        val start = LocalDate(year - 1, 1, 1)
-        val end = LocalDate(year + 1, 1, 1)
-        return ExpenseWindow(
+        return windowBetween(LocalDate(year, 1, 1), LocalDate(year + 1, 1, 1))
+    }
+
+    private fun categoryDetailWindowFor(month: LocalDate): ExpenseWindow {
+        val anchor = month.firstDayOfMonth()
+        return windowBetween(
+            start = anchor.minus(11, DateTimeUnit.MONTH),
+            end = anchor.plus(1, DateTimeUnit.MONTH)
+        )
+    }
+
+    private fun windowBetween(start: LocalDate, end: LocalDate): ExpenseWindow =
+        ExpenseWindow(
             startMillis = start.atStartOfDayIn(timeZone).toEpochMilliseconds(),
             endMillis = end.atStartOfDayIn(timeZone).toEpochMilliseconds()
         )
-    }
 
     private companion object {
         const val QUERY_DEBOUNCE_MILLIS = 120L

@@ -22,7 +22,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -44,11 +43,9 @@ internal fun ReportScreen(
     onAnnualReportClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedReport by rememberSaveable { mutableStateOf(ReportPeriod.Month) }
-
     DisposableEffect(reportViewModel) {
-        reportViewModel.setActive(true)
-        onDispose { reportViewModel.setActive(false) }
+        reportViewModel.setActive(ReportRouteKind.Overview, true)
+        onDispose { reportViewModel.setActive(ReportRouteKind.Overview, false) }
     }
 
     Scaffold(
@@ -105,11 +102,11 @@ internal fun ReportScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
             }
             ReportPeriodSwitcher(
-                selectedPeriod = selectedReport,
-                onPeriodSelected = { selectedReport = it },
+                selectedPeriod = state.overviewPeriod,
+                onPeriodSelected = reportViewModel::selectOverviewPeriod,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 0.dp)
             )
-            when (selectedReport) {
+            when (state.overviewPeriod) {
                 ReportPeriod.Month -> MonthCategoryReport(
                     state = state,
                     reportViewModel = reportViewModel,

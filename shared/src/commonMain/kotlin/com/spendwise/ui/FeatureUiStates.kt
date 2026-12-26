@@ -67,6 +67,7 @@ data class ReportUiState(
     val baseCurrency: CurrencyDisplayFormat = CurrencyDisplayFormat.default(),
     val selectedMonth: kotlinx.datetime.LocalDate = today().firstDayOfMonth(),
     val selectedReportCategoryId: Long? = null,
+    val overviewPeriod: ReportPeriod = ReportPeriod.Month,
     val transactionFilters: TransactionFilters = TransactionFilters(),
     val report: ReportSummary = ReportSummary(),
     val isLoading: Boolean = false

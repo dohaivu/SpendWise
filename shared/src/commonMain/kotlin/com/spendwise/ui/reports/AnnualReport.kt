@@ -68,8 +68,8 @@ internal fun AnnualReport(
     val averageAmount = remember(monthlyTotals) { activeMonthlyAverage(monthlyTotals) }
 
     DisposableEffect(reportViewModel) {
-        reportViewModel.setActive(true)
-        onDispose { reportViewModel.setActive(false) }
+        reportViewModel.setActive(ReportRouteKind.AnnualReport, true)
+        onDispose { reportViewModel.setActive(ReportRouteKind.AnnualReport, false) }
     }
 
     Scaffold(
