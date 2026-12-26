@@ -101,10 +101,21 @@ class RoomExpenseRepository(
     scope: CoroutineScope
 ) : ExpenseRepository {
 
+    // Shared lightweight reference flows: one subscription per source for the whole app.
+    private val categories: Flow<List<Category>> = dao.observeCategories()
+        .map { entities -> entities.map { it.toDomain() } }
+        .shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
+
+    private val reminders: Flow<List<ExpenseReminder>> = dao.observeExpenseReminders()
+        .map { entities -> entities.map { it.toDomain() } }
+        .shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
+
     // Multiple screens observe the full snapshot. Sharing the upstream keeps the expense mapping
     // from running once per collector.
     private val snapshot: Flow<SpendWiseSnapshot> = buildSnapshot(
-        expensesFlow = dao.observeExpenses()
+        expensesFlow = dao.observeExpenses().map { entities ->
+            entities.map { it.toDomain(emptyList()) }
+        }
     ).shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
 
     // Tag names only read the small tags table; sharing keeps one query for all filter UIs.
@@ -121,16 +132,17 @@ class RoomExpenseRepository(
     override fun observeSnapshot(window: ExpenseWindow): Flow<SpendWiseSnapshot> =
         buildSnapshot(
             expensesFlow = dao.observeExpensesInRange(window.startMillis, window.endMillis)
+                .map { entities -> entities.map { it.toDomain(emptyList()) } }
         )
 
     override fun observeEditorSnapshot(): Flow<ExpenseEditorSnapshot> =
         combine(
-            dao.observeCategories(),
+            categories,
             tagNames,
             settingsRepository.settings
-        ) { categoryEntities, tags, settings ->
+        ) { categories, tags, settings ->
             ExpenseEditorSnapshot(
-                categories = categoryEntities.map { it.toDomain() },
+                categories = categories,
                 tags = tags,
                 baseCurrencyCode = settings.baseCurrencyCode
             )
@@ -160,8 +172,7 @@ class RoomExpenseRepository(
         return idsFlow.map { ids -> ids.toSet() }
     }
 
-    override fun observeReminders(): Flow<List<ExpenseReminder>> =
-        dao.observeExpenseReminders().map { entities -> entities.map { it.toDomain() } }
+    override fun observeReminders(): Flow<List<ExpenseReminder>> = reminders
 
     override fun observeExpenseCount(): Flow<Int> = dao.observeExpenseCount()
 
@@ -172,23 +183,23 @@ class RoomExpenseRepository(
         dao.getAllExpensesOnce().map { it.toDomain(emptyList()) }
 
     private fun buildSnapshot(
-        expensesFlow: Flow<List<ExpenseEntity>>
+        expensesFlow: Flow<List<Expense>>
     ): Flow<SpendWiseSnapshot> {
         val withoutReminders = combine(
-            dao.observeCategories(),
+            categories,
             expensesFlow,
             tagNames,
             settingsRepository.settings
-        ) { categoryEntities, expenseEntities, tags, settings ->
+        ) { categories, expenses, tags, settings ->
             SpendWiseSnapshot(
-                categories = categoryEntities.map { it.toDomain() },
-                expenses = expenseEntities.map { it.toDomain(emptyList()) },
+                categories = categories,
+                expenses = expenses,
                 tags = tags,
                 settings = settings
             )
         }
-        return combine(withoutReminders, dao.observeExpenseReminders()) { snapshot, reminderEntities ->
-            snapshot.copy(reminders = reminderEntities.map { it.toDomain() })
+        return combine(withoutReminders, reminders) { snapshot, reminders ->
+            snapshot.copy(reminders = reminders)
         }
     }
 

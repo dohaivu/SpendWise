@@ -72,7 +72,7 @@ fun initKoin(config: KoinAppDeclaration? = null) =
 val provideInteractorModule = module {
     single { HttpClient() }
     single { FrankfurterExchangeRateClient(get()) }
-    single<SettingsRepository> { DataStoreSettingsRepository(get()) }
+    single<SettingsRepository> { DataStoreSettingsRepository(get(), get()) }
     single { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     single<ExpenseRepository> { RoomExpenseRepository(get(), get(), get(), get()) }
     single { AppSettingsController(get(), get(), get(), get(), get()) }
