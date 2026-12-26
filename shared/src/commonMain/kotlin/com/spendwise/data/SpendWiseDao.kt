@@ -145,6 +145,10 @@ interface SpendWiseDao {
     @Query("SELECT * FROM tags ORDER BY lastUsedAtMillis DESC")
     fun observeTags(): Flow<List<TagEntity>>
 
+    /** Lightweight tag names ordered by recent use; no expense joins or aggregation. */
+    @Query("SELECT displayName FROM tags ORDER BY lastUsedAtMillis DESC, displayName")
+    fun observeTagNames(): Flow<List<String>>
+
     @Query("SELECT * FROM expense_tags")
     fun observeExpenseTags(): Flow<List<ExpenseTagEntity>>
 
@@ -158,26 +162,15 @@ interface SpendWiseDao {
     fun observeExpenseTagsInRange(startMillis: Long, endMillis: Long): Flow<List<ExpenseTagEntity>>
 
     /**
-     * Aggregates tag statistics in a single pass instead of filtering the whole expense list once
-     * per tag. Month boundaries are passed in as epoch millis so month bucketing stays in the
-     * caller's time zone.
+     * Full tag statistics, only needed by the Settings tag usage screen. Screens that just need
+     * tag names should use [observeTagNames] instead.
      */
     @Query(
         """
         SELECT tags.displayName AS name,
                tags.lastUsedAtMillis AS lastUsedAtMillis,
                COUNT(expenses.id) AS expenseCount,
-               COALESCE(SUM(expenses.baseAmountCents), 0) AS totalBaseAmountCents,
-               COALESCE(SUM(
-                   CASE WHEN expenses.spentAtMillis >= :currentMonthStartMillis
-                        AND expenses.spentAtMillis < :nextMonthStartMillis
-                        THEN expenses.baseAmountCents ELSE 0 END
-               ), 0) AS currentMonthAmountCents,
-               COALESCE(SUM(
-                   CASE WHEN expenses.spentAtMillis >= :previousMonthStartMillis
-                        AND expenses.spentAtMillis < :currentMonthStartMillis
-                        THEN expenses.baseAmountCents ELSE 0 END
-               ), 0) AS previousMonthAmountCents
+               COALESCE(SUM(expenses.baseAmountCents), 0) AS totalBaseAmountCents
         FROM tags
         LEFT JOIN expense_tags ON expense_tags.tagName = tags.normalizedName
         LEFT JOIN expenses ON expenses.id = expense_tags.expenseId
@@ -185,11 +178,7 @@ interface SpendWiseDao {
         ORDER BY expenseCount DESC, tags.displayName
         """
     )
-    fun observeTagUsage(
-        currentMonthStartMillis: Long,
-        nextMonthStartMillis: Long,
-        previousMonthStartMillis: Long
-    ): Flow<List<TagUsageRow>>
+    fun observeTagUsage(): Flow<List<TagUsageRow>>
 
     @Transaction
     suspend fun insertExpenseWithTags(expense: ExpenseEntity, tags: List<TagEntity>): Long {
@@ -320,7 +309,5 @@ data class TagUsageRow(
     val name: String,
     val lastUsedAtMillis: Long,
     val expenseCount: Long?,
-    val totalBaseAmountCents: Long?,
-    val currentMonthAmountCents: Long?,
-    val previousMonthAmountCents: Long?
+    val totalBaseAmountCents: Long?
 )

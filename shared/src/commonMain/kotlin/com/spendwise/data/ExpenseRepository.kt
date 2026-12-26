@@ -13,18 +13,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
-import kotlinx.datetime.DateTimeUnit
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.atStartOfDayIn
-import kotlinx.datetime.minus
-import kotlinx.datetime.plus
-import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 
 /**
@@ -45,7 +36,7 @@ data class ExpenseWindow(
  */
 data class ExpenseEditorSnapshot(
     val categories: List<Category> = emptyList(),
-    val tagUsage: List<TagUsage> = emptyList(),
+    val tags: List<String> = emptyList(),
     val baseCurrencyCode: String = "VND"
 )
 
@@ -54,12 +45,18 @@ interface ExpenseRepository {
 
     /**
      * Observes a snapshot whose [SpendWiseSnapshot.expenses] only contains rows inside [window].
-     * Categories, settings and tag usage stay global so filters keep working while browsing.
+     * Categories, settings and tag names stay global so filters keep working while browsing.
      */
     fun observeSnapshot(window: ExpenseWindow): Flow<SpendWiseSnapshot>
 
-    /** Observes categories, tag usage and settings without loading any expense rows. */
+    /** Observes categories, tag names and settings without loading any expense rows. */
     fun observeEditorSnapshot(): Flow<ExpenseEditorSnapshot>
+
+    /** Observes tag names ordered by recent use, without any expense joins. */
+    fun observeTagNames(): Flow<List<String>>
+
+    /** Observes aggregated tag statistics; only subscribe while the tag usage screen is visible. */
+    fun observeTagUsageStats(): Flow<List<TagUsage>>
 
     /** Observes reminders without loading any expense rows. */
     fun observeReminders(): Flow<List<ExpenseReminder>>
@@ -96,18 +93,20 @@ class RoomExpenseRepository(
     private val exchangeRateClient: FrankfurterExchangeRateClient,
     scope: CoroutineScope
 ) : ExpenseRepository {
-    private val timeZone: TimeZone = TimeZone.currentSystemDefault()
 
     // Multiple screens observe the full snapshot. Sharing the upstream keeps the expense mapping
-    // and tag aggregation from running once per collector.
+    // from running once per collector.
     private val snapshot: Flow<SpendWiseSnapshot> = buildSnapshot(
         expensesFlow = dao.observeExpenses(),
         refsFlow = dao.observeExpenseTags()
     ).shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
 
-    // Tag usage aggregates the whole history; share it so month/window switches reuse the result
-    // instead of re-scanning every expense for each new window subscription.
-    private val tagUsage: Flow<List<TagUsage>> = observeTagUsageRows()
+    // Tag names only read the small tags table; sharing keeps one query for all filter UIs.
+    private val tagNames: Flow<List<String>> = dao.observeTagNames()
+        .shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
+
+    // Aggregates the whole history; only subscribed while the Settings tag screen is visible.
+    private val tagUsageStats: Flow<List<TagUsage>> = dao.observeTagUsage()
         .map { rows -> rows.map { it.toDomain() } }
         .shareIn(scope, SharingStarted.WhileSubscribed(SNAPSHOT_STOP_TIMEOUT_MILLIS), replay = 1)
 
@@ -122,15 +121,19 @@ class RoomExpenseRepository(
     override fun observeEditorSnapshot(): Flow<ExpenseEditorSnapshot> =
         combine(
             dao.observeCategories(),
-            tagUsage,
+            tagNames,
             settingsRepository.settings
-        ) { categoryEntities, tagUsage, settings ->
+        ) { categoryEntities, tags, settings ->
             ExpenseEditorSnapshot(
                 categories = categoryEntities.map { it.toDomain() },
-                tagUsage = tagUsage,
+                tags = tags,
                 baseCurrencyCode = settings.baseCurrencyCode
             )
         }
+
+    override fun observeTagNames(): Flow<List<String>> = tagNames
+
+    override fun observeTagUsageStats(): Flow<List<TagUsage>> = tagUsageStats
 
     override fun observeReminders(): Flow<List<ExpenseReminder>> =
         dao.observeExpenseReminders().map { entities -> entities.map { it.toDomain() } }
@@ -151,43 +154,22 @@ class RoomExpenseRepository(
             dao.observeCategories(),
             expensesFlow,
             refsFlow,
-            tagUsage,
+            tagNames,
             settingsRepository.settings
-        ) { categoryEntities, expenseEntities, refs, tagUsage, settings ->
+        ) { categoryEntities, expenseEntities, refs, tags, settings ->
             val tagsByExpense = refs.groupBy({ it.expenseId }, { it.tagName })
             SpendWiseSnapshot(
                 categories = categoryEntities.map { it.toDomain() },
                 expenses = expenseEntities.map { entity ->
                     entity.toDomain(tagsByExpense[entity.id]?.sorted().orEmpty())
                 },
-                tagUsage = tagUsage,
+                tags = tags,
                 settings = settings
             )
         }
         return combine(withoutReminders, dao.observeExpenseReminders()) { snapshot, reminderEntities ->
             snapshot.copy(reminders = reminderEntities.map { it.toDomain() })
         }
-    }
-
-    private fun observeTagUsageRows(): Flow<List<TagUsageRow>> = flow {
-        val currentMonth = Clock.System.now()
-            .toLocalDateTime(timeZone)
-            .date
-            .let { LocalDate(it.year, it.month, 1) }
-        val currentMonthStartMillis = currentMonth.atStartOfDayIn(timeZone).toEpochMilliseconds()
-        emitAll(
-            dao.observeTagUsage(
-                currentMonthStartMillis = currentMonthStartMillis,
-                nextMonthStartMillis = currentMonth
-                    .plus(1, DateTimeUnit.MONTH)
-                    .atStartOfDayIn(timeZone)
-                    .toEpochMilliseconds(),
-                previousMonthStartMillis = currentMonth
-                    .minus(1, DateTimeUnit.MONTH)
-                    .atStartOfDayIn(timeZone)
-                    .toEpochMilliseconds()
-            )
-        )
     }
 
     override suspend fun seedDefaults() {
@@ -425,9 +407,7 @@ class RoomExpenseRepository(
             name = name,
             expenseCount = (expenseCount ?: 0L).toInt(),
             totalBaseAmountCents = totalBaseAmountCents ?: 0L,
-            lastUsedAtMillis = lastUsedAtMillis,
-            currentMonthAmountCents = currentMonthAmountCents ?: 0L,
-            previousMonthAmountCents = previousMonthAmountCents ?: 0L
+            lastUsedAtMillis = lastUsedAtMillis
         )
 
     private val defaultCategories = listOf(

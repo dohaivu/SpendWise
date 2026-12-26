@@ -22,6 +22,7 @@ import com.spendwise.ui.AppThemeMode
 import com.spendwise.ui.SettingsUiState
 import com.spendwise.ui.TagUsageSort
 import com.spendwise.ui.components.currencyDisplayFormat
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +40,7 @@ class SettingsViewModel(
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
     val versionName: String = appConfig.versionName
+    private var tagUsageStatsJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -54,7 +56,7 @@ class SettingsViewModel(
                     it.copy(
                         expenseCount = update.expenseCount,
                         categories = update.editor.categories,
-                        tagUsage = update.editor.tagUsage,
+                        tags = update.editor.tags,
                         baseCurrency = currencyDisplayFormat(update.editor.baseCurrencyCode),
                         language = AppLanguage.Companion.fromCode(update.settings.languageCode),
                         themeMode = AppThemeMode.Companion.fromCode(update.settings.themeModeCode),
@@ -78,6 +80,23 @@ class SettingsViewModel(
 
     fun setTagUsageSort(sort: TagUsageSort) {
         _uiState.update { it.copy(tagUsageSort = sort) }
+    }
+
+    /** Starts/stops the aggregated tag query only while the tag usage screen is visible. */
+    fun setTagUsageScreenActive(active: Boolean) {
+        if (active) {
+            if (tagUsageStatsJob == null) {
+                tagUsageStatsJob = viewModelScope.launch {
+                    repository.observeTagUsageStats().collect { stats ->
+                        _uiState.update { it.copy(tagUsageStats = stats) }
+                    }
+                }
+            }
+        } else {
+            tagUsageStatsJob?.cancel()
+            tagUsageStatsJob = null
+            _uiState.update { it.copy(tagUsageStats = emptyList()) }
+        }
     }
 
     fun setLanguage(language: AppLanguage) {
@@ -277,10 +296,10 @@ class SettingsViewModel(
     fun getSortedTagUsage(): List<TagUsage> {
         val state = _uiState.value
         return when (state.tagUsageSort) {
-            TagUsageSort.MostUsed -> state.tagUsage.sortedWith(compareByDescending<TagUsage> { it.expenseCount }.thenBy { it.name })
-            TagUsageSort.HighestSpending -> state.tagUsage.sortedByDescending { it.totalBaseAmountCents }
-            TagUsageSort.RecentlyUsed -> state.tagUsage.sortedByDescending { it.lastUsedAtMillis }
-            TagUsageSort.Alphabetical -> state.tagUsage.sortedBy { it.name }
+            TagUsageSort.MostUsed -> state.tagUsageStats.sortedWith(compareByDescending<TagUsage> { it.expenseCount }.thenBy { it.name })
+            TagUsageSort.HighestSpending -> state.tagUsageStats.sortedByDescending { it.totalBaseAmountCents }
+            TagUsageSort.RecentlyUsed -> state.tagUsageStats.sortedByDescending { it.lastUsedAtMillis }
+            TagUsageSort.Alphabetical -> state.tagUsageStats.sortedBy { it.name }
         }
     }
 

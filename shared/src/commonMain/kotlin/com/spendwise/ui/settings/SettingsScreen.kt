@@ -260,7 +260,7 @@ private fun SettingsHomeScreen(
                 item {
                     SettingsRow(
                         title = stringResource(Res.string.tags),
-                        subtitle = stringResource(Res.string.tracked_tags_count, state.tagUsage.size),
+                        subtitle = stringResource(Res.string.tracked_tags_count, state.tags.size),
                         onClick = onTagUsage
                     )
                 }
@@ -295,7 +295,7 @@ private fun SettingsHomeScreen(
                                 Res.string.data_summary,
                                 state.expenseCount,
                                 state.categories.size,
-                                state.tagUsage.size
+                                state.tags.size
                             ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

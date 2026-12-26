@@ -6,7 +6,6 @@ import com.spendwise.data.ExpenseRepository
 import com.spendwise.domain.Category
 import com.spendwise.domain.Expense
 import com.spendwise.domain.TagParser
-import com.spendwise.domain.TagUsage
 import com.spendwise.domain.TransactionFilters
 import com.spendwise.domain.filterByTransactionFilters
 import com.spendwise.ui.AllTransactionsUiState
@@ -35,7 +34,7 @@ class AllTransactionsViewModel(
                     state.withTransactionData(
                         expenses = snapshot.expenses,
                         categories = snapshot.categories,
-                        tagUsage = snapshot.tagUsage,
+                        tags = snapshot.tags,
                         baseCurrency = currencyDisplayFormat(snapshot.settings.baseCurrencyCode)
                     )
                 }
@@ -78,14 +77,14 @@ class AllTransactionsViewModel(
     private fun AllTransactionsUiState.withTransactionData(
         expenses: List<Expense> = this.expenses,
         categories: List<Category> = this.categories,
-        tagUsage: List<TagUsage> = this.tagUsage,
+        tags: List<String> = this.tags,
         baseCurrency: CurrencyDisplayFormat = this.baseCurrency,
         transactionFilters: TransactionFilters = this.transactionFilters
     ): AllTransactionsUiState {
         return copy(
             expenses = expenses,
             categories = categories,
-            tagUsage = tagUsage,
+            tags = tags,
             baseCurrency = baseCurrency,
             transactionFilters = transactionFilters,
             transactionData = buildAllTransactionsData(

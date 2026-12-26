@@ -105,7 +105,7 @@ class CalendarViewModel(
                 _uiState.update { state ->
                     state.copy(
                         categories = snapshot.categories,
-                        tagUsage = snapshot.tagUsage,
+                        tags = snapshot.tags,
                         baseCurrency = baseCurrency,
                         calendarData = CalendarDataBuilder.build(
                             entries = prepared,

@@ -17,9 +17,7 @@ import kotlin.time.Clock
 
 data class ExpenseUiState(
     val categories: List<Category> = emptyList(),
-    /** Tag statistics, already ordered by usage (heaviest first) by the repository query. */
-    val tagUsage: List<TagUsage> = emptyList(),
-    /** All known tag names ordered by most recently used, precomputed for the chip row. */
+    /** All known tag names ordered by most recently used, used for chips and suggestions. */
     val knownTags: List<String> = emptyList(),
     val draft: ExpenseDraft = ExpenseDraft(spentAtMillis = Clock.System.now().toEpochMilliseconds()),
     val baseCurrency: CurrencyDisplayFormat = CurrencyDisplayFormat.default(),
@@ -30,7 +28,7 @@ data class ExpenseUiState(
 
 data class CalendarUiState(
     val categories: List<Category> = emptyList(),
-    val tagUsage: List<TagUsage> = emptyList(),
+    val tags: List<String> = emptyList(),
     val baseCurrency: CurrencyDisplayFormat = CurrencyDisplayFormat.default(),
     val selectedPeriod: ReportPeriod = ReportPeriod.Month,
     val selectedMonth: kotlinx.datetime.LocalDate = today().firstDayOfMonth(),
@@ -43,7 +41,7 @@ data class CalendarUiState(
 data class AllTransactionsUiState(
     val expenses: List<Expense> = emptyList(),
     val categories: List<Category> = emptyList(),
-    val tagUsage: List<TagUsage> = emptyList(),
+    val tags: List<String> = emptyList(),
     val baseCurrency: CurrencyDisplayFormat = CurrencyDisplayFormat.default(),
     val transactionFilters: TransactionFilters = TransactionFilters(),
     val transactionData: CalendarData = CalendarData()
@@ -65,7 +63,7 @@ data class DateTransactionListItem(
 
 data class ReportUiState(
     val categories: List<Category> = emptyList(),
-    val tagUsage: List<TagUsage> = emptyList(),
+    val tags: List<String> = emptyList(),
     val baseCurrency: CurrencyDisplayFormat = CurrencyDisplayFormat.default(),
     val selectedMonth: kotlinx.datetime.LocalDate = today().firstDayOfMonth(),
     val selectedReportCategoryId: Long? = null,
@@ -76,7 +74,9 @@ data class ReportUiState(
 data class SettingsUiState(
     val expenseCount: Int = 0,
     val categories: List<Category> = emptyList(),
-    val tagUsage: List<TagUsage> = emptyList(),
+    val tags: List<String> = emptyList(),
+    /** Aggregated tag statistics, loaded only while the tag usage screen is visible. */
+    val tagUsageStats: List<TagUsage> = emptyList(),
     val categoryDraft: CategoryDraft = CategoryDraft(),
     val baseCurrency: CurrencyDisplayFormat = CurrencyDisplayFormat.default(),
     val language: AppLanguage = AppLanguage.English,

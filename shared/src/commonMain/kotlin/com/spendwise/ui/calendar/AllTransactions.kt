@@ -72,7 +72,7 @@ internal fun AllTransactions(
         ) {
             TransactionFiltersPanel(
                 categories = state.categories,
-                tagUsage = state.tagUsage,
+                tags = state.tags,
                 filters = state.transactionFilters,
                 isCollapsed = false,
                 currencyFormat = state.baseCurrency,

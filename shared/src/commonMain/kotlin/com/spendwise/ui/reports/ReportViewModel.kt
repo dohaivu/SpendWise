@@ -73,7 +73,7 @@ class ReportViewModel(
                     _uiState.update { state ->
                         val next = state.copy(
                             categories = snapshot.categories,
-                            tagUsage = snapshot.tagUsage,
+                            tags = snapshot.tags,
                             baseCurrency = baseCurrency
                         )
                         next.copy(report = summarize(next, prepared))

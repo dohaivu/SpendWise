@@ -84,7 +84,7 @@ internal fun AnnualReport(
                 actions = {
                     TransactionFiltersMenu(
                         categories = state.categories,
-                        tagUsage = state.tagUsage,
+                        tags = state.tags,
                         filters = state.transactionFilters,
                         currencyFormat = state.baseCurrency,
                         onTagClick = reportViewModel::toggleTagFilter,
